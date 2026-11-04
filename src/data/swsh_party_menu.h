@@ -12,6 +12,7 @@ static const u32 sPartyMenuBg_Main_Tilemap[]    = INCGFX_U32("graphics/party_men
 static const u32 sPartyMenuBg_Scroll_Tilemap[]  = INCGFX_U32("graphics/party_menu/swsh/bg_scroll.bin", ".smolTM");
 
 static const u32 sHeldItem_Gfx[]                = INCGFX_U32("graphics/party_menu/swsh/hold_icons.png", ".4bpp");
+static const u32 sHeldItemInfo_Gfx[]            = INCGFX_U32("graphics/party_menu/swsh/held_item_info.png", ".4bpp");
 static const u32 sMoveTypes_Gfx[]               = INCGFX_U32("graphics/party_menu/swsh/move_types.png", ".4bpp.smol");
 static const u32 sMessageWindow_Gfx[]           = INCGFX_U32("graphics/party_menu/swsh/message_window.png", ".4bpp.smol");
 static const u32 sSelectFrame_Gfx[]             = INCGFX_U32("graphics/party_menu/swsh/select_frame.png", ".4bpp.smol");
@@ -96,32 +97,18 @@ static const struct
 };
 
 
-// Geometry of a party slot. Every layout is a single column with a fixed vertical
-// stride, so slot s sits at y = PARTY_SLOT_TOP + PARTY_SLOT_STRIDE * s. Within a slot the
-// held-item and status sprites sit at constant offsets from the mon icon, so a slot is
-// fully described by its icon's x and the slot index. Only the icon's x varies between
-// layouts: a couple of slots shift one tile left in double/multi battles to clear the
-// enemy/partner mons. (Vanilla's 4th "menu Poké Ball" column is unused in SwSh; dropped.)
-#define PARTY_SLOT_TOP          18
-#define PARTY_SLOT_STRIDE       24
-#define PARTY_ITEM_OFFSET_X      6
-#define PARTY_ITEM_OFFSET_Y     10
-#define PARTY_STATUS_OFFSET_X   73
-#define PARTY_STATUS_OFFSET_Y    9
-#define PARTY_ICON_X            34
-#define PARTY_ICON_X_SHIFTED    26  // one tile left, to clear the enemy/partner mons
+#define PARTY_SLOT_TOP              18
+#define PARTY_SLOT_STRIDE           24
+#define PARTY_ITEM_OFFSET_X         6
+#define PARTY_ITEM_OFFSET_Y         10
+#define PARTY_ITEM_INFO_OFFSET_X    24
+#define PARTY_ITEM_INFO_OFFSET_Y    6
+#define PARTY_STATUS_OFFSET_X       74
+#define PARTY_STATUS_OFFSET_Y       9
+#define PARTY_ICON_X                34
+#define PARTY_ICON_X_SHIFTED        26
 
 #define PARTY_SLOT_Y(s)  (PARTY_SLOT_TOP + PARTY_SLOT_STRIDE * (s))
-
-// HBlank swaps PARTY_ITEM_PAL_COUNT palettes to cover all six item icons,
-// parking the rest in unused BG palettes
-// Credit: Greenphx9 and aarant/merrp icons-expansion branch
-#define PARTY_ITEM_ICON_TOP(s)          (PARTY_SLOT_Y(s) + PARTY_ITEM_OFFSET_Y - 16)
-#define PARTY_ITEM_PAL_SWAP_VCOUNT(s)   (PARTY_ITEM_ICON_TOP(s) - 8)
-
-STATIC_ASSERT(PARTY_ITEM_ICON_TOP(0) + 32 <= PARTY_ITEM_ICON_TOP(PARTY_ITEM_PAL_COUNT), PartyItemIconsShareScanlines);
-
-static const u8 sHeldItemIconParkPalNums[PARTY_ITEM_PARK_PAL_COUNT] = { 9, 10, 11 };
 
 // One slot: mon icon (x,y), held item (x,y), status (x,y) — all derived from the icon origin.
 #define PARTY_SLOT_COORDS(iconX, s)                                          \
@@ -767,7 +754,7 @@ static const struct OamData sOamData_HeldItem =
     .matrixNum = 0,
     .size = SPRITE_SIZE(8x8),
     .tileNum = 0,
-    .priority = 1,
+    .priority = PARTY_OBJ_PRIORITY_1,
     .paletteNum = 0,
     .affineParam = 0,
 };
@@ -813,6 +800,75 @@ static const struct SpriteTemplate sSpriteTemplate_HeldItem =
     .anims = sSpriteAnimTable_HeldItem,
 };
 
+#define HELD_ITEM_INFO_SPRITE_WIDTH     32
+#define HELD_ITEM_INFO_SPRITE_HEIGHT    16
+#define HELD_ITEM_INFO_FRAME_TILES      ((HELD_ITEM_INFO_SPRITE_WIDTH / TILE_WIDTH) * (HELD_ITEM_INFO_SPRITE_HEIGHT / TILE_HEIGHT))
+#define HELD_ITEM_INFO_TEXT_X           8
+#define HELD_ITEM_INFO_TEXT_Y           2
+#define HELD_ITEM_INFO_TEXT_WIDTH       74
+
+static const union TextColor sHeldItemInfoTextColor = { .background = 0, .foreground = 3, .shadow = 4 };
+
+static const struct OamData sOamData_HeldItemInfo =
+{
+    .affineMode = ST_OAM_AFFINE_OFF,
+    .objMode = ST_OAM_OBJ_NORMAL,
+    .bpp = ST_OAM_4BPP,
+    .shape = SPRITE_SHAPE(32x16),
+    .size = SPRITE_SIZE(32x16),
+    .priority = PARTY_OBJ_PRIORITY_1,
+};
+
+static const union AnimCmd sSpriteAnim_HeldItemInfoLeft[] =
+{
+    ANIMCMD_FRAME(0 * HELD_ITEM_INFO_FRAME_TILES, 0),
+    ANIMCMD_END
+};
+
+static const union AnimCmd sSpriteAnim_HeldItemInfoMiddle[] =
+{
+    ANIMCMD_FRAME(1 * HELD_ITEM_INFO_FRAME_TILES, 0),
+    ANIMCMD_END
+};
+
+static const union AnimCmd sSpriteAnim_HeldItemInfoRight[] =
+{
+    ANIMCMD_FRAME(2 * HELD_ITEM_INFO_FRAME_TILES, 0),
+    ANIMCMD_END
+};
+
+static const union AnimCmd *const sSpriteAnimTable_HeldItemInfo[] =
+{
+    sSpriteAnim_HeldItemInfoLeft,
+    sSpriteAnim_HeldItemInfoMiddle,
+    sSpriteAnim_HeldItemInfoRight,
+};
+
+STATIC_ASSERT(ARRAY_COUNT(sSpriteAnimTable_HeldItemInfo) == HELD_ITEM_INFO_SPRITE_COUNT, HeldItemInfoAnimCount);
+STATIC_ASSERT(sizeof(sHeldItemInfo_Gfx) == HELD_ITEM_INFO_SPRITE_COUNT * HELD_ITEM_INFO_FRAME_TILES * TILE_SIZE_4BPP, HeldItemInfoGfxSize);
+
+#define HELD_ITEM_INFO_SPRITE_TEMPLATE(slot)             \
+{                                                        \
+    .tileTag = TAG_HELD_ITEM_INFO_BASE + (slot),         \
+    .paletteTag = TAG_HELD_ITEM,                         \
+    .oam = &sOamData_HeldItemInfo,                       \
+    .anims = sSpriteAnimTable_HeldItemInfo,              \
+    .affineAnims = gDummySpriteAffineAnimTable,          \
+    .callback = SpriteCallbackDummy,                     \
+}
+
+static const struct SpriteTemplate sSpriteTemplates_HeldItemInfo[] =
+{
+    HELD_ITEM_INFO_SPRITE_TEMPLATE(0),
+    HELD_ITEM_INFO_SPRITE_TEMPLATE(1),
+    HELD_ITEM_INFO_SPRITE_TEMPLATE(2),
+    HELD_ITEM_INFO_SPRITE_TEMPLATE(3),
+    HELD_ITEM_INFO_SPRITE_TEMPLATE(4),
+    HELD_ITEM_INFO_SPRITE_TEMPLATE(5),
+};
+
+STATIC_ASSERT(ARRAY_COUNT(sSpriteTemplates_HeldItemInfo) == PARTY_SIZE, HeldItemInfoTemplateCount);
+
 static const struct OamData sOamData_Cursor =
 {
     .affineMode = ST_OAM_AFFINE_OFF,
@@ -820,7 +876,7 @@ static const struct OamData sOamData_Cursor =
     .bpp = ST_OAM_4BPP,
     .shape = SPRITE_SHAPE(16x16),
     .size = SPRITE_SIZE(16x16),
-    .priority = 1,
+    .priority = PARTY_OBJ_PRIORITY_1,
 };
 
 static const struct CompressedSpriteSheet sSpriteSheet_Cursor =
@@ -967,7 +1023,7 @@ static const struct OamData sOamData_MoveTypes =
     .matrixNum = 0,
     .size = SPRITE_SIZE(16x16),
     .tileNum = 0,
-    .priority = 1,
+    .priority = PARTY_OBJ_PRIORITY_1,
     .paletteNum = 0,
     .affineParam = 0,
 };
@@ -1109,12 +1165,6 @@ static const struct SpriteTemplate sSpriteTemplate_MoveTypes =
     .paletteTag = POKE_ICON_BASE_PAL_TAG,
     .oam = &sOamData_MoveTypes,
     .anims = sSpriteAnimTable_MoveTypes,
-};
-
-static const struct OamData sOamData_Button = {
-    .size = SPRITE_SIZE(32x8),
-    .shape = SPRITE_SHAPE(32x8),
-    .priority = 0,
 };
 
 static const u8 *const sUnused_StatStrings[] =

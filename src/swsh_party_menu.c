@@ -146,17 +146,32 @@ enum {
 #define TAG_HELD_ITEM                   55120
 #define TAG_CURSOR                      55121
 #define TAG_HOVER_ITEM                  55122
-#define TAG_HELD_ITEM_ICON_BASE         55123
-#define TAG_HELD_ITEM_ICON_PAL_BASE     55131
+#define TAG_HELD_ITEM_INFO_BASE         55123
 #define TAG_SELECT_FRAME                55130
 #define TAG_SWITCH_ITEM_1               55141
 #define TAG_SWITCH_ITEM_2               55142
 #define TAG_MESSAGE_WINDOW              55150
 #define TAG_MOVE_TYPES                  55160
 
-#define PARTY_ITEM_PAL_COUNT            3
-#define PARTY_ITEM_PARK_PAL_COUNT       (PARTY_SIZE - PARTY_ITEM_PAL_COUNT)
-#define PARTY_ITEM_PAL_NONE             0xFF
+// OBJ priority vs BGs
+#define PARTY_OBJ_PRIORITY_0                0
+#define PARTY_OBJ_PRIORITY_1                1
+
+// OBJ subpriority
+#define PARTY_SUBPRIORITY_MSG_FRAME         0
+#define PARTY_SUBPRIORITY_QUANTITY_SPINNER  (PARTY_SUBPRIORITY_MSG_FRAME + 1)
+#define PARTY_SUBPRIORITY_QUANTITY_FRAME    (PARTY_SUBPRIORITY_QUANTITY_SPINNER + 1)
+#define PARTY_SUBPRIORITY_MON_SPRITE        (PARTY_SUBPRIORITY_QUANTITY_FRAME + 1)  // shadow sits at +1
+#define PARTY_SUBPRIORITY_ITEM_SWAP         PARTY_SUBPRIORITY_MON_SPRITE
+#define PARTY_SUBPRIORITY_MOVE_TYPE         PARTY_SUBPRIORITY_MON_SPRITE
+#define PARTY_SUBPRIORITY_CURSOR            PARTY_SUBPRIORITY_MON_SPRITE
+#define PARTY_SUBPRIORITY_HELD_ITEM         (PARTY_SUBPRIORITY_MON_SPRITE + 1)
+#define PARTY_SUBPRIORITY_MON_ICON          (PARTY_SUBPRIORITY_HELD_ITEM + 1)
+#define PARTY_SUBPRIORITY_HELD_ITEM_INFO    (PARTY_SUBPRIORITY_MON_ICON + 1)
+#define PARTY_SUBPRIORITY_STATUS            (PARTY_SUBPRIORITY_HELD_ITEM_INFO + 1)
+#define PARTY_SUBPRIORITY_SELECT_FRAME      (PARTY_SUBPRIORITY_STATUS + 1)
+
+#define HELD_ITEM_INFO_SPRITE_COUNT     3
 
 #define MESSAGE_WINDOW_SPRITES_COUNT    8
 #define BG_PARTY_SLOTS 1
@@ -254,7 +269,6 @@ struct PartyMenuInternal
 
     // Item mode (activated by selecting Item in mon menu)
     bool8 inItemMode;
-    u8 heldItemIconPalNums[PARTY_ITEM_PAL_COUNT]; // PARTY_ITEM_PAL_NONE while the swap is off
 
     u8 windowId[3];
     u8 promptWindowId;
@@ -278,6 +292,8 @@ struct PartyMenuInternal
     u8 spinnerArrowSpriteIds[SPINNER_ARROW_SPRITES_COUNT];
     u8 fusionFirstMonSlot;                                      // Fusion item: selected first mon slot (PARTY_SIZE = none)
     enum Species fusionFirstMonSpecies;                         // Fusion item: selected first mon species
+    enum Species monSpriteSpecies;
+    bool8 monSpriteIsEgg;
 
 #if SWSH_PARTY_STATUS_ICONS_FADE
     // Status icon fade
@@ -309,6 +325,7 @@ struct PartyMenuBox
     u8 monSpriteId;
     u8 itemSpriteId;
     u8 statusSpriteId;
+    u8 heldItemInfoSpriteIds[HELD_ITEM_INFO_SPRITE_COUNT];
 };
 
 enum {
@@ -530,7 +547,6 @@ static void SpriteCB_BouncePartyMonIcon(struct Sprite *);
 static void ShowOrHideHeldItemSprite(enum Item, struct PartyMenuBox *);
 static void CreateHeldItemSpriteForTrade(u8, bool8);
 static void SpriteCB_HeldItem(struct Sprite *);
-static void SetHeldItemIconPalSwap(bool32);
 static void SetPartyMonAilmentGfx(struct Pokemon *, struct PartyMenuBox *);
 static void UpdatePartyMonAilmentGfx(u32, struct PartyMenuBox *);
 #if SWSH_PARTY_STATUS_ICONS_FADE
@@ -760,8 +776,6 @@ static void InitPartyMenu(u8 menuType, u8 layout, u8 partyAction, bool8 keepCurs
 #endif
 
         sPartyMenuInternal->inItemMode = FALSE;
-        for (i = 0; i < PARTY_ITEM_PAL_COUNT; i++)
-            sPartyMenuInternal->heldItemIconPalNums[i] = PARTY_ITEM_PAL_NONE;
         sPartyMenuInternal->comfyAnimX = INVALID_COMFY_ANIM;
         sPartyMenuInternal->comfyAnimY = INVALID_COMFY_ANIM;
         sPartyMenuInternal->comfyAnimBob = INVALID_COMFY_ANIM;
@@ -1061,7 +1075,6 @@ static bool8 ReloadPartyMenu(void)
         gMain.state++;
         break;
     case 5:
-        SetHeldItemIconPalSwap(FALSE);
         FreeAllSpritePalettes();
         gMain.state++;
         break;
@@ -1432,7 +1445,6 @@ static void FreePartyPointers(void)
     if (sPartyMenuInternal)
     {
         DestroyMoveTypeSprites();
-        SetHeldItemIconPalSwap(FALSE);
         ReleaseComfyAnims();
         Free(sPartyMenuInternal);
         sPartyMenuInternal = NULL;
@@ -1465,6 +1477,7 @@ static void LoadPartyMenuBoxes(enum PartyMenuLayout layout)
         sPartyMenuBoxes[i].monSpriteId = SPRITE_NONE;
         sPartyMenuBoxes[i].itemSpriteId = SPRITE_NONE;
         sPartyMenuBoxes[i].statusSpriteId = SPRITE_NONE;
+        memset(sPartyMenuBoxes[i].heldItemInfoSpriteIds, SPRITE_NONE, sizeof(sPartyMenuBoxes[i].heldItemInfoSpriteIds));
     }
 }
 
@@ -1572,8 +1585,8 @@ static void DrawPartySlot(const struct PartySlotInfo *info, struct PartyMenuBox 
     if (info->isEgg)
         return;
 
-    DisplayPartyPokemonLevel(info->level, menuBox);
     DisplayPartyPokemonGender(info->gender, info->species, info->genderName, menuBox, info->focused);
+    DisplayPartyPokemonLevel(info->level, menuBox);
     DisplayPartyPokemonHP(info->hp, info->maxHp, menuBox);
     DisplayPartyPokemonHPBar(info->hp, info->maxHp, menuBox);
 }
@@ -1870,7 +1883,7 @@ static void CreatePartyMonSprites(u8 slot)
 
         if (gMultiPartnerParty[actualSlot].species != SPECIES_NONE)
         {
-            CreatePartyMonIconSpriteParameterized(gMultiPartnerParty[actualSlot].species, gMultiPartnerParty[actualSlot].personality, FALSE, &sPartyMenuBoxes[slot], 0);
+            CreatePartyMonIconSpriteParameterized(gMultiPartnerParty[actualSlot].species, gMultiPartnerParty[actualSlot].personality, FALSE, &sPartyMenuBoxes[slot], PARTY_OBJ_PRIORITY_0);
             CreatePartyMonHeldItemSpriteParameterized(gMultiPartnerParty[actualSlot].species, gMultiPartnerParty[actualSlot].heldItem, &sPartyMenuBoxes[slot]);
             if (gMultiPartnerParty[actualSlot].hp == 0)
                 statusIcon = STATUS_ICON_FNT;
@@ -3292,7 +3305,7 @@ static void LoadPartyBoxPalette(struct PartyMenuBox *menuBox, u8 palFlags)
     {
         LoadPalette(GetPartyMenuPalBufferPtr(sPartyBoxPalIds[state].text[0]), sPartyBoxPalOffsets3[0] + palOffset, PLTT_SIZEOF(1));
         LoadPalette(GetPartyMenuPalBufferPtr(sPartyBoxPalIds[state].text[1]), sPartyBoxPalOffsets3[1] + palOffset, PLTT_SIZEOF(1));
-        RefreshPartySlotGenderPalette(menuBox, palFlags & PARTY_PAL_SELECTED);
+        RefreshPartySlotGenderPalette(menuBox, state == PARTY_BOX_PAL_CURR_SELECTION || state == PARTY_BOX_PAL_CURR_SELECTION_MULTI);
         RefreshPartySlotHPBarPalette(menuBox);
     }
 }
@@ -3329,7 +3342,7 @@ static void DisplayPartyPokemonMoves(u8 windowId, int m, enum Move move, u8 pp, 
     struct SpriteTemplate template = sSpriteTemplate_MoveTypes;
     template.paletteTag = POKE_ICON_BASE_PAL_TAG + sMoveTypeToPalOffset[type];
 
-    sPartyMenuInternal->moveSlots[m].typeSpriteId = CreateSprite(&template, 204, 24 + 16 * m, 1);
+    sPartyMenuInternal->moveSlots[m].typeSpriteId = CreateSprite(&template, 204, 24 + 16 * m, PARTY_SUBPRIORITY_MOVE_TYPE);
     if (sPartyMenuInternal->moveSlots[m].typeSpriteId != MAX_SPRITES)
         StartSpriteAnim(&gSprites[sPartyMenuInternal->moveSlots[m].typeSpriteId], type);
     AddTextPrinterParameterized3(windowId, GetFontIdToFit(name, FONT_SMALL, 0, sPartyMoveBoxLayout.moveName.width),
@@ -3928,13 +3941,13 @@ static void SetPartySlotSpriteLifted(struct PartyMenuBox *menuBox, bool8 lifted)
     {
         if (lifted)
         {
-            gSprites[spriteIds[i]].oam.priority = 0;
+            gSprites[spriteIds[i]].oam.priority = PARTY_OBJ_PRIORITY_0;
             gSprites[spriteIds[i]].x2 += 8;
             gSprites[spriteIds[i]].y2 -= 8;
         }
         else
         {
-            gSprites[spriteIds[i]].oam.priority = 1;
+            gSprites[spriteIds[i]].oam.priority = PARTY_OBJ_PRIORITY_1;
             gSprites[spriteIds[i]].x = menuBox->spriteCoords[i * 2];
             gSprites[spriteIds[i]].y = menuBox->spriteCoords[i * 2 + 1];
             gSprites[spriteIds[i]].x2 = 0;
@@ -4393,19 +4406,6 @@ static void FinishTwoMonAction(u8 taskId)
         sPartyMenuInternal->inItemMode = FALSE;
         for (i = 0; i < PARTY_SIZE; i++)
             UpdatePartyMonHeldItemSprite(&gParties[B_TRAINER_PLAYER][i], &sPartyMenuBoxes[i]);
-    }
-    else
-    {
-        // Make sure item sprites are visible again (e.g., after canceling MOVE_ITEM)
-        for (i = 0; i < PARTY_SIZE; i++)
-        {
-            if (sPartyMenuBoxes[i].itemSpriteId != MAX_SPRITES)
-            {
-                enum Item item = GetMonData(&gParties[B_TRAINER_PLAYER][i], MON_DATA_HELD_ITEM);
-                if (item != ITEM_NONE)
-                    gSprites[sPartyMenuBoxes[i].itemSpriteId].invisible = FALSE;
-            }
-        }
     }
 
     gTasks[taskId].func = Task_HandleChooseMonInput;
@@ -5409,7 +5409,7 @@ static void CreatePartyMonIconSprite(struct Pokemon *mon, struct PartyMenuBox *m
 {
     u32 species = GetMonData(mon, MON_DATA_SPECIES);
     bool32 isEgg = GetMonData(mon, MON_DATA_IS_EGG);
-    CreatePartyMonIconSpriteParameterized(species, GetMonData(mon, MON_DATA_PERSONALITY), isEgg, menuBox, 1);
+    CreatePartyMonIconSpriteParameterized(species, GetMonData(mon, MON_DATA_PERSONALITY), isEgg, menuBox, PARTY_OBJ_PRIORITY_1);
     UpdatePartyMonHPBar(menuBox->monSpriteId, mon);
 }
 
@@ -5417,7 +5417,7 @@ static void CreatePartyMonIconSpriteParameterized(enum Species species, u32 pid,
 {
     if (species != SPECIES_NONE)
     {
-        menuBox->monSpriteId = CreateMonIconIsEgg(species, SpriteCB_MonIcon, menuBox->spriteCoords[0], menuBox->spriteCoords[1], 4, pid, isEgg);
+        menuBox->monSpriteId = CreateMonIconIsEgg(species, SpriteCB_MonIcon, menuBox->spriteCoords[0], menuBox->spriteCoords[1], PARTY_SUBPRIORITY_MON_ICON, pid, isEgg);
         gSprites[menuBox->monSpriteId].oam.priority = priority;
     }
 }
@@ -5492,122 +5492,96 @@ static void SpriteCB_UpdatePartyMonIcon(struct Sprite *sprite)
     UpdateMonIconFrame(sprite);
 }
 
-static const union AffineAnimCmd sAffineAnim_ItemIcon_Small[] =
+static bool32 IsPartyMenuInItemMode(void)
 {
-    // scale to 75% of original item icon sprite
-    AFFINEANIMCMD_FRAME(206, 206, 0, 0),
-    AFFINEANIMCMD_END
-};
-
-static const union AffineAnimCmd *const sAffineAnims_ItemIcon[] =
-{
-    sAffineAnim_ItemIcon_Small,
-};
-
-static void HBlankCB_PartyMenu(void)
-{
-    u32 vCount = REG_VCOUNT;
-
-    if (sPartyMenuInternal == NULL)
-        return;
-
-    if (vCount < PARTY_ITEM_PAL_SWAP_VCOUNT(PARTY_ITEM_PAL_COUNT)
-        || vCount > PARTY_ITEM_PAL_SWAP_VCOUNT(PARTY_SIZE - 1))
-        return;
-
-    for (u32 slot = PARTY_ITEM_PAL_COUNT; slot < PARTY_SIZE; slot++)
-    {
-        if (vCount != PARTY_ITEM_PAL_SWAP_VCOUNT(slot))
-            continue;
-
-        CpuFastCopy((u32 *)(BG_PLTT + PLTT_OFFSET_4BPP(sHeldItemIconParkPalNums[slot - PARTY_ITEM_PAL_COUNT])),
-                    (u32 *)(OBJ_PLTT + PLTT_OFFSET_4BPP(sPartyMenuInternal->heldItemIconPalNums[slot % PARTY_ITEM_PAL_COUNT])),
-                    PLTT_SIZE_4BPP);
-        return;
-    }
+    return gPartyMenu.action == PARTY_ACTION_GIVE_ITEM || gPartyMenu.action == PARTY_ACTION_MOVE_ITEM || sPartyMenuInternal->inItemMode;
 }
 
-static void SetHeldItemIconPalSwap(bool32 enable)
+static void PrintHeldItemInfoText(struct PartyMenuBox *menuBox, enum Item item)
+{
+    u8 spriteId = menuBox->heldItemInfoSpriteIds[0];
+    const u8 *name = GetItemName(item);
+    union TextColor savedTextColors;
+
+    FillSpriteRectSprite(spriteId, HELD_ITEM_INFO_TEXT_X, HELD_ITEM_INFO_TEXT_Y, HELD_ITEM_INFO_TEXT_WIDTH,
+                         HELD_ITEM_INFO_SPRITE_HEIGHT - HELD_ITEM_INFO_TEXT_Y);
+    savedTextColors = SaveTextColors();
+    AddSpriteTextPrinterParameterized6(spriteId, GetFontIdToFit(name, FONT_SMALL, 0, HELD_ITEM_INFO_TEXT_WIDTH),
+                                       HELD_ITEM_INFO_TEXT_X, HELD_ITEM_INFO_TEXT_Y, 0, 0, sHeldItemInfoTextColor, 0, name);
+    RestoreTextColors(savedTextColors);
+}
+
+static bool32 CreateHeldItemInfoSprites(struct PartyMenuBox *menuBox)
+{
+    u32 slot = menuBox - sPartyMenuBoxes;
+    u8 spriteIds[HELD_ITEM_INFO_SPRITE_COUNT];
+    const u32 *srcs[HELD_ITEM_INFO_SPRITE_COUNT];
+    u32 i;
+
+    LoadSpriteSheet(&(struct SpriteSheet){ .data = sHeldItemInfo_Gfx, .size = sizeof(sHeldItemInfo_Gfx), .tag = TAG_HELD_ITEM_INFO_BASE + slot });
+
+    for (i = 0; i < HELD_ITEM_INFO_SPRITE_COUNT; i++)
+    {
+        spriteIds[i] = CreateSprite(&sSpriteTemplates_HeldItemInfo[slot],
+                                    menuBox->spriteCoords[0] + PARTY_ITEM_INFO_OFFSET_X + i * HELD_ITEM_INFO_SPRITE_WIDTH,
+                                    menuBox->spriteCoords[1] + PARTY_ITEM_INFO_OFFSET_Y, PARTY_SUBPRIORITY_HELD_ITEM_INFO);
+        if (spriteIds[i] == MAX_SPRITES)
+        {
+            while (i-- > 0)
+                DestroySprite(&gSprites[spriteIds[i]]);
+            FreeSpriteTilesByTag(TAG_HELD_ITEM_INFO_BASE + slot);
+            return FALSE;
+        }
+
+        StartSpriteAnim(&gSprites[spriteIds[i]], i);
+        SetSpriteSheetFrameTileNum(&gSprites[spriteIds[i]]);
+        srcs[i] = &sHeldItemInfo_Gfx[i * HELD_ITEM_INFO_FRAME_TILES * TILE_SIZE_4BPP / sizeof(u32)];
+    }
+
+    SetupSpritesForTextPrinting(spriteIds, srcs, HELD_ITEM_INFO_SPRITE_COUNT, 1);
+    memcpy(menuBox->heldItemInfoSpriteIds, spriteIds, sizeof(spriteIds));
+    return TRUE;
+}
+
+static void ShowHeldItemInfo(struct PartyMenuBox *menuBox, enum Item item)
+{
+    if (menuBox->heldItemInfoSpriteIds[0] == SPRITE_NONE && !CreateHeldItemInfoSprites(menuBox))
+    {
+        return;
+    }
+
+    PrintHeldItemInfoText(menuBox, item);
+}
+
+static void HideHeldItemInfo(struct PartyMenuBox *menuBox)
 {
     u32 i;
 
-    if (enable == (sPartyMenuInternal->heldItemIconPalNums[0] != PARTY_ITEM_PAL_NONE))
+    if (menuBox->heldItemInfoSpriteIds[0] == SPRITE_NONE)
+    {
         return;
-
-    if (enable)
-    {
-        for (i = 0; i < PARTY_ITEM_PAL_COUNT; i++)
-            sPartyMenuInternal->heldItemIconPalNums[i] = AllocSpritePalette(TAG_HELD_ITEM_ICON_PAL_BASE + i);
-        SetHBlankCallback(HBlankCB_PartyMenu);
-        EnableInterrupts(INTR_FLAG_HBLANK);
     }
-    else
+
+    for (i = 0; i < HELD_ITEM_INFO_SPRITE_COUNT; i++)
     {
-        SetHBlankCallback(NULL);
-        DisableInterrupts(INTR_FLAG_HBLANK);
-        for (i = 0; i < PARTY_ITEM_PAL_COUNT; i++)
-        {
-            FreeSpritePaletteByTag(TAG_HELD_ITEM_ICON_PAL_BASE + i);
-            sPartyMenuInternal->heldItemIconPalNums[i] = PARTY_ITEM_PAL_NONE;
-        }
+        DestroySprite(&gSprites[menuBox->heldItemInfoSpriteIds[i]]);
+        menuBox->heldItemInfoSpriteIds[i] = SPRITE_NONE;
     }
-}
-
-static void CreatePartyMonCustomItemIcon(struct PartyMenuBox *menuBox, enum Item item)
-{
-    u32 slot = menuBox - sPartyMenuBoxes;
-    u32 palSlot = slot % PARTY_ITEM_PAL_COUNT;
-    struct SpriteTemplate template;
-    u8 spriteId;
-
-    SetHeldItemIconPalSwap(TRUE);
-
-    if (!AllocItemIconTemporaryBuffers())
-        return;
-
-    DecompressDataWithHeaderWram(GetItemIconPic(item), gItemIconDecompressionBuffer);
-    CopyItemIconPicTo4x4Buffer(gItemIconDecompressionBuffer, gItemIcon4x4Buffer);
-    LoadSpriteSheet(&(struct SpriteSheet){ .data = gItemIcon4x4Buffer, .size = 0x200, .tag = TAG_HELD_ITEM_ICON_BASE + slot });
-    FreeItemIconTemporaryBuffers();
-
-    LoadPalette(GetItemIconPalette(item),
-                slot < PARTY_ITEM_PAL_COUNT
-                    ? OBJ_PLTT_ID(sPartyMenuInternal->heldItemIconPalNums[palSlot])
-                    : BG_PLTT_ID(sHeldItemIconParkPalNums[slot - PARTY_ITEM_PAL_COUNT]),
-                PLTT_SIZE_4BPP);
-
-    template = gItemIconSpriteTemplate;
-    template.tileTag = TAG_HELD_ITEM_ICON_BASE + slot;
-    template.paletteTag = TAG_HELD_ITEM_ICON_PAL_BASE + palSlot;
-    spriteId = CreateSprite(&template, menuBox->spriteCoords[2], menuBox->spriteCoords[3], 2);
-
-    if (spriteId != MAX_SPRITES)
-    {
-        menuBox->itemSpriteId = spriteId;
-        gSprites[spriteId].oam.priority = 1;
-        gSprites[spriteId].subpriority = 2;
-
-        gSprites[spriteId].oam.affineMode = ST_OAM_AFFINE_NORMAL;
-        gSprites[spriteId].affineAnims = sAffineAnims_ItemIcon;
-        InitSpriteAffineAnim(&gSprites[spriteId]);
-        StartSpriteAffineAnim(&gSprites[spriteId], 0);
-    }
+    FreeSpriteTilesByTag(TAG_HELD_ITEM_INFO_BASE + (menuBox - sPartyMenuBoxes));
 }
 
 static void CreatePartyMonHeldItemSprite(struct Pokemon *mon, struct PartyMenuBox *menuBox)
 {
     if (GetMonData(mon, MON_DATA_SPECIES) != SPECIES_NONE)
     {
-        if (gPartyMenu.action == PARTY_ACTION_GIVE_ITEM || gPartyMenu.action == PARTY_ACTION_MOVE_ITEM || sPartyMenuInternal->inItemMode)
+        if (IsPartyMenuInItemMode())
         {
-            menuBox->itemSpriteId = MAX_SPRITES;
+            menuBox->itemSpriteId = SPRITE_NONE;
             UpdatePartyMonHeldItemSprite(mon, menuBox);
         }
         else
         {
-            menuBox->itemSpriteId = CreateSprite(&sSpriteTemplate_HeldItem, menuBox->spriteCoords[2], menuBox->spriteCoords[3], 1);
-            if (menuBox->itemSpriteId != MAX_SPRITES)
-                gSprites[menuBox->itemSpriteId].subpriority = 2;
+            menuBox->itemSpriteId = CreateSprite(&sSpriteTemplate_HeldItem, menuBox->spriteCoords[2], menuBox->spriteCoords[3], PARTY_SUBPRIORITY_HELD_ITEM);
             UpdatePartyMonHeldItemSprite(mon, menuBox);
         }
     }
@@ -5617,68 +5591,48 @@ static void CreatePartyMonHeldItemSpriteParameterized(enum Species species, enum
 {
     if (species != SPECIES_NONE)
     {
-        if (gPartyMenu.action == PARTY_ACTION_GIVE_ITEM || gPartyMenu.action == PARTY_ACTION_MOVE_ITEM || sPartyMenuInternal->inItemMode)
-        {
-            menuBox->itemSpriteId = MAX_SPRITES;
-            if (item != ITEM_NONE)
-                 CreatePartyMonCustomItemIcon(menuBox, item);
-        }
-        else
-        {
-            menuBox->itemSpriteId = CreateSprite(&sSpriteTemplate_HeldItem, menuBox->spriteCoords[2], menuBox->spriteCoords[3], 1);
-            gSprites[menuBox->itemSpriteId].oam.priority = 1;
-            gSprites[menuBox->itemSpriteId].subpriority = 2;
-            ShowOrHideHeldItemSprite(item, menuBox);
-        }
+        menuBox->itemSpriteId = CreateSprite(&sSpriteTemplate_HeldItem, menuBox->spriteCoords[2], menuBox->spriteCoords[3], PARTY_SUBPRIORITY_HELD_ITEM);
+        gSprites[menuBox->itemSpriteId].oam.priority = PARTY_OBJ_PRIORITY_1;
+        ShowOrHideHeldItemSprite(item, menuBox);
     }
 }
 
 static void UpdatePartyMonHeldItemSprite(struct Pokemon *mon, struct PartyMenuBox *menuBox)
 {
-    u8 slot = menuBox - sPartyMenuBoxes;
-    u16 tag = TAG_HELD_ITEM_ICON_BASE + slot;
+    if (GetMonData(mon, MON_DATA_SPECIES) == SPECIES_NONE)
+    {
+        return;
+    }
 
-    if (gPartyMenu.action == PARTY_ACTION_GIVE_ITEM || gPartyMenu.action == PARTY_ACTION_MOVE_ITEM || sPartyMenuInternal->inItemMode)
+    if (IsPartyMenuInItemMode())
     {
         enum Item item = GetMonData(mon, MON_DATA_HELD_ITEM);
 
-
-        if (menuBox->itemSpriteId != MAX_SPRITES)
+        if (menuBox->itemSpriteId != SPRITE_NONE)
         {
-            FreeSpriteOamMatrix(&gSprites[menuBox->itemSpriteId]);
             DestroySprite(&gSprites[menuBox->itemSpriteId]);
-            FreeSpriteTilesByTag(tag);
-            menuBox->itemSpriteId = MAX_SPRITES;
+            menuBox->itemSpriteId = SPRITE_NONE;
         }
 
         if (item != ITEM_NONE)
         {
-            CreatePartyMonCustomItemIcon(menuBox, item);
+            ShowHeldItemInfo(menuBox, item);
+        }
+        else
+        {
+            HideHeldItemInfo(menuBox);
         }
     }
     else
     {
-        SetHeldItemIconPalSwap(FALSE);
+        HideHeldItemInfo(menuBox);
 
-        if (menuBox->itemSpriteId != MAX_SPRITES)
+        if (menuBox->itemSpriteId == SPRITE_NONE)
         {
-            if (gSprites[menuBox->itemSpriteId].template != &sSpriteTemplate_HeldItem)
-            {
-                FreeSpriteOamMatrix(&gSprites[menuBox->itemSpriteId]);
-                DestroySprite(&gSprites[menuBox->itemSpriteId]);
-                FreeSpriteTilesByTag(tag);
-                menuBox->itemSpriteId = MAX_SPRITES;
-            }
+            menuBox->itemSpriteId = CreateSprite(&sSpriteTemplate_HeldItem, menuBox->spriteCoords[2], menuBox->spriteCoords[3], PARTY_SUBPRIORITY_HELD_ITEM);
         }
 
-        if (menuBox->itemSpriteId == MAX_SPRITES && GetMonData(mon, MON_DATA_SPECIES) != SPECIES_NONE)
-        {
-            menuBox->itemSpriteId = CreateSprite(&sSpriteTemplate_HeldItem, menuBox->spriteCoords[2], menuBox->spriteCoords[3], 1);
-            if (menuBox->itemSpriteId != MAX_SPRITES)
-                gSprites[menuBox->itemSpriteId].subpriority = 2;
-        }
-
-        if (menuBox->itemSpriteId != MAX_SPRITES)
+        if (menuBox->itemSpriteId != SPRITE_NONE)
             ShowOrHideHeldItemSprite(GetMonData(mon, MON_DATA_HELD_ITEM), menuBox);
     }
 }
@@ -5787,8 +5741,8 @@ static void CreateItemIconSprite(struct PartyMenuBox *menuBox, u8 slot, enum Ite
         {
             gSprites[sItemIconSpriteId].x = x;
             gSprites[sItemIconSpriteId].y = y;
-            gSprites[sItemIconSpriteId].oam.priority = 1;
-            gSprites[sItemIconSpriteId].subpriority = 2;
+            gSprites[sItemIconSpriteId].oam.priority = PARTY_OBJ_PRIORITY_1;
+            gSprites[sItemIconSpriteId].subpriority = PARTY_SUBPRIORITY_CURSOR;
             SnapPartyMenuCursor(x, y);
         }
     }
@@ -5841,12 +5795,11 @@ static void CreateHoverSprite(struct PartyMenuBox *menuBox, u8 slot)
         }
         else
         {
-            sCursorSpriteId = CreateSprite(&sSpriteTemplate_Cursor, x, y, 1);
+            sCursorSpriteId = CreateSprite(&sSpriteTemplate_Cursor, x, y, PARTY_SUBPRIORITY_CURSOR);
 
             if (sCursorSpriteId != MAX_SPRITES)
             {
-                gSprites[sCursorSpriteId].oam.priority = 1;
-                gSprites[sCursorSpriteId].subpriority = 2;
+                gSprites[sCursorSpriteId].oam.priority = PARTY_OBJ_PRIORITY_1;
                 SnapPartyMenuCursor(x, y);
                 StartPartyMenuCursorBob(sCursorSpriteId);
             }
@@ -5958,34 +5911,15 @@ static void CreateItemMoveSprite(u8 fromSlot, u8 toSlot, enum Item item)
     s16 cursorY = sPartyMenuBoxes[fromSlot].spriteCoords[1] + 3;
 
     DestroyHoverSprite();
-    sCursorSpriteId = CreateSprite(&sSpriteTemplate_Cursor, cursorX, cursorY, 1);
+    sCursorSpriteId = CreateSprite(&sSpriteTemplate_Cursor, cursorX, cursorY, PARTY_SUBPRIORITY_CURSOR);
     if (sCursorSpriteId != MAX_SPRITES)
     {
-        gSprites[sCursorSpriteId].oam.priority = 1;
-        gSprites[sCursorSpriteId].subpriority = 2;
+        gSprites[sCursorSpriteId].oam.priority = PARTY_OBJ_PRIORITY_1;
         SnapPartyMenuCursor(cursorX, cursorY);
         StartPartyMenuCursorBob(sCursorSpriteId);
     }
 
-    // 2. Clear existing icons so UpdatePartyMonHeldItemSprite loads new graphics
-    if (sPartyMenuBoxes[fromSlot].itemSpriteId != MAX_SPRITES)
-    {
-        u16 tag = TAG_HELD_ITEM_ICON_BASE + fromSlot;
-        FreeSpriteOamMatrix(&gSprites[sPartyMenuBoxes[fromSlot].itemSpriteId]);
-        DestroySprite(&gSprites[sPartyMenuBoxes[fromSlot].itemSpriteId]);
-        FreeSpriteTilesByTag(tag);
-        sPartyMenuBoxes[fromSlot].itemSpriteId = MAX_SPRITES;
-    }
-    if (sPartyMenuBoxes[toSlot].itemSpriteId != MAX_SPRITES)
-    {
-        u16 tag = TAG_HELD_ITEM_ICON_BASE + toSlot;
-        FreeSpriteOamMatrix(&gSprites[sPartyMenuBoxes[toSlot].itemSpriteId]);
-        DestroySprite(&gSprites[sPartyMenuBoxes[toSlot].itemSpriteId]);
-        FreeSpriteTilesByTag(tag);
-        sPartyMenuBoxes[toSlot].itemSpriteId = MAX_SPRITES;
-    }
-
-    // 3. Show fromSlot's new item immediately; animate `item` traveling to toSlot.
+    // 2. Show fromSlot's new item immediately; animate `item` traveling to toSlot.
     // arc path: CCW when toSlot < fromSlot (mon1 above mon2), CW otherwise.
     UpdatePartyMonHeldItemSprite(&gParties[B_TRAINER_PLAYER][fromSlot], &sPartyMenuBoxes[fromSlot]);
 
@@ -5997,8 +5931,8 @@ static void CreateItemMoveSprite(u8 fromSlot, u8 toSlot, enum Item item)
             struct Sprite *sprite = &gSprites[spriteId];
             sprite->x = sPartyMenuBoxes[fromSlot].spriteCoords[2];
             sprite->y = sPartyMenuBoxes[fromSlot].spriteCoords[3];
-            sprite->oam.priority = 1;
-            sprite->subpriority = 1;
+            sprite->oam.priority = PARTY_OBJ_PRIORITY_1;
+            sprite->subpriority = PARTY_SUBPRIORITY_ITEM_SWAP;
             InitItemSwapMotion(sprite, toSlot, TAG_SWITCH_ITEM_1, toSlot > fromSlot);
         }
     }
@@ -6076,12 +6010,11 @@ static void CreateMessageWindowSprite(void)
 
     for (i = 0; i < MESSAGE_WINDOW_SPRITES_COUNT; i++)
     {
-        spriteId = CreateSprite(&sSpriteTemplate_MessageWindow, x + (i * 32), y, 0);
+        spriteId = CreateSprite(&sSpriteTemplate_MessageWindow, x + (i * 32), y, PARTY_SUBPRIORITY_MSG_FRAME);
         if (spriteId != MAX_SPRITES)
         {
             StartSpriteAnim(&gSprites[spriteId], sMessageWindowAnims[i]);
-            gSprites[spriteId].oam.priority = 1;
-            gSprites[spriteId].subpriority = 0;
+            gSprites[spriteId].oam.priority = PARTY_OBJ_PRIORITY_1;
             sPartyMenuInternal->messageWindowSpriteIds[i] = spriteId;
         }
     }
@@ -6139,12 +6072,11 @@ static void CreateSelectFrame(struct PartyMenuBox *menuBox, u8 slot)
             spriteX = x + 16 + ((i - 1) * 16);
         }
 
-        sPartyMenuInternal->selectFrameSpriteIds[i] = CreateSprite(&sSpriteTemplate_SelectFrame, spriteX, y, 1);
+        sPartyMenuInternal->selectFrameSpriteIds[i] = CreateSprite(&sSpriteTemplate_SelectFrame, spriteX, y, PARTY_SUBPRIORITY_SELECT_FRAME);
         if (sPartyMenuInternal->selectFrameSpriteIds[i] != MAX_SPRITES)
         {
             StartSpriteAnim(&gSprites[sPartyMenuInternal->selectFrameSpriteIds[i]], animNum);
-            gSprites[sPartyMenuInternal->selectFrameSpriteIds[i]].oam.priority = 1;
-            gSprites[sPartyMenuInternal->selectFrameSpriteIds[i]].subpriority = 6;
+            gSprites[sPartyMenuInternal->selectFrameSpriteIds[i]].oam.priority = PARTY_OBJ_PRIORITY_1;
         }
     }
 }
@@ -6153,11 +6085,10 @@ static void CreatePartyMonStatusSprite(struct Pokemon *mon, struct PartyMenuBox 
 {
     if (GetMonData(mon, MON_DATA_SPECIES) != SPECIES_NONE)
     {
-        menuBox->statusSpriteId = CreateSprite(&gSpriteTemplate_StatusIcons, menuBox->spriteCoords[4], menuBox->spriteCoords[5], 1);
+        menuBox->statusSpriteId = CreateSprite(&gSpriteTemplate_StatusIcons, menuBox->spriteCoords[4], menuBox->spriteCoords[5], PARTY_SUBPRIORITY_STATUS);
         if (menuBox->statusSpriteId != MAX_SPRITES)
         {
-            gSprites[menuBox->statusSpriteId].oam.priority = 1;
-            gSprites[menuBox->statusSpriteId].subpriority = 2;
+            gSprites[menuBox->statusSpriteId].oam.priority = PARTY_OBJ_PRIORITY_1;
             if (SWSH_PARTY_STATUS_ICONS_FADE)
                 gSprites[menuBox->statusSpriteId].oam.objMode = ST_OAM_OBJ_BLEND;
         }
@@ -6169,10 +6100,9 @@ static void CreatePartyMonStatusSpriteParameterized(enum Species species, u32 st
 {
     if (species != SPECIES_NONE)
     {
-        menuBox->statusSpriteId = CreateSprite(&gSpriteTemplate_StatusIcons, menuBox->spriteCoords[4], menuBox->spriteCoords[5], 1);
+        menuBox->statusSpriteId = CreateSprite(&gSpriteTemplate_StatusIcons, menuBox->spriteCoords[4], menuBox->spriteCoords[5], PARTY_SUBPRIORITY_STATUS);
         UpdatePartyMonAilmentGfx(statusIcon, menuBox);
-        gSprites[menuBox->statusSpriteId].oam.priority = 1;
-        gSprites[menuBox->statusSpriteId].subpriority = 3;
+        gSprites[menuBox->statusSpriteId].oam.priority = PARTY_OBJ_PRIORITY_1;
         if (SWSH_PARTY_STATUS_ICONS_FADE)
             gSprites[menuBox->statusSpriteId].oam.objMode = ST_OAM_OBJ_BLEND;
     }
@@ -6240,16 +6170,17 @@ static u8 LoadMonGfxAndSprite(struct Pokemon *mon, s16 *state)
 static u8 CreateMonSprite(struct Pokemon *mon)
 {
     enum Species species = GetMonData(mon, MON_DATA_SPECIES_OR_EGG);
-    u8 spriteId = CreateSprite(&gMultiuseSpriteTemplate, 184, 74, 5);
+    u8 spriteId = CreateSprite(&gMultiuseSpriteTemplate, 184, 74, PARTY_SUBPRIORITY_MON_SPRITE);
 
     if (spriteId != MAX_SPRITES)
     {
         FreeSpriteOamMatrix(&gSprites[spriteId]);
+        sPartyMenuInternal->monSpriteSpecies = species;
+        sPartyMenuInternal->monSpriteIsEgg = GetMonData(mon, MON_DATA_IS_EGG);
         gSprites[spriteId].sSpecies = species;
         gSprites[spriteId].sDelayAnim = 0;
-        gSprites[spriteId].sIsEgg = GetMonData(mon, MON_DATA_IS_EGG);
-        gSprites[spriteId].oam.priority = 1;
-        gSprites[spriteId].subpriority = 6;
+        gSprites[spriteId].sIsEgg = sPartyMenuInternal->monSpriteIsEgg;
+        gSprites[spriteId].oam.priority = PARTY_OBJ_PRIORITY_1;
         gSprites[spriteId].callback = SpriteCB_PartyMonPokemon;
     }
 
@@ -6297,8 +6228,8 @@ static void RunMonAnimTimer(void)
             gSprites[sMonSpriteId].data[i] = 0;
 
         // Restore species and egg flag
-        gSprites[sMonSpriteId].sSpecies = GetMonData(&gParties[B_TRAINER_PLAYER][gPartyMenu.slotId], MON_DATA_SPECIES_OR_EGG);
-        gSprites[sMonSpriteId].sIsEgg = GetMonData(&gParties[B_TRAINER_PLAYER][gPartyMenu.slotId], MON_DATA_IS_EGG);
+        gSprites[sMonSpriteId].sSpecies = sPartyMenuInternal->monSpriteSpecies;
+        gSprites[sMonSpriteId].sIsEgg = sPartyMenuInternal->monSpriteIsEgg;
 
         // Restart animation
         gSprites[sMonSpriteId].callback = SpriteCB_PartyMonPokemon;
@@ -8691,7 +8622,7 @@ static void Task_TryItemUseFormChange(u8 taskId)
         if (gTasks[taskId].tAnimWait == 0)
         {
             FreeAndDestroyMonIconSprite(icon);
-            CreatePartyMonIconSpriteParameterized(gTasks[taskId].tTargetSpecies, GetMonData(mon, MON_DATA_PERSONALITY), FALSE, &sPartyMenuBoxes[gPartyMenu.slotId], 1);
+            CreatePartyMonIconSpriteParameterized(gTasks[taskId].tTargetSpecies, GetMonData(mon, MON_DATA_PERSONALITY), FALSE, &sPartyMenuBoxes[gPartyMenu.slotId], PARTY_OBJ_PRIORITY_1);
             icon->oam.mosaic = TRUE;
             icon->data[5] = MOSAIC_ANIM_DURATION;
             icon->data[6] = 1;
@@ -8931,7 +8862,7 @@ void TryItemHoldFormChange(struct Pokemon *mon, s8 slotId, enum BattleTrainer tr
         struct Sprite *icon;
         PlayCry_NormalNoDucking(species, 0, CRY_VOLUME_RS, CRY_VOLUME_RS);
         FreeAndDestroyMonIconSprite(&gSprites[sPartyMenuBoxes[slotId].monSpriteId]);
-        CreatePartyMonIconSpriteParameterized(species, GetMonData(mon, MON_DATA_PERSONALITY), FALSE, &sPartyMenuBoxes[slotId], 1);
+        CreatePartyMonIconSpriteParameterized(species, GetMonData(mon, MON_DATA_PERSONALITY), FALSE, &sPartyMenuBoxes[slotId], PARTY_OBJ_PRIORITY_1);
         icon = &gSprites[sPartyMenuBoxes[slotId].monSpriteId];
         icon->oam.mosaic = TRUE;
         icon->data[5] = MOSAIC_ANIM_DURATION;
@@ -10403,11 +10334,6 @@ void CursorCb_MoveItemCallback(u8 taskId)
         // slotId2's new item appears immediately; item2 animates to sourceSlotId.
         if (item2 != ITEM_NONE)
         {
-            if (sPartyMenuBoxes[sourceSlotId].itemSpriteId != MAX_SPRITES)
-                gSprites[sPartyMenuBoxes[sourceSlotId].itemSpriteId].invisible = TRUE;
-            if (sPartyMenuBoxes[gPartyMenu.slotId2].itemSpriteId != MAX_SPRITES)
-                gSprites[sPartyMenuBoxes[gPartyMenu.slotId2].itemSpriteId].invisible = TRUE;
-
             CreateItemMoveSprite(gPartyMenu.slotId2, sourceSlotId, item2);
         }
         else
@@ -10471,10 +10397,6 @@ void CursorCb_MoveItem(u8 taskId)
 
         // update color of first selected box
         AnimatePartySlot(gPartyMenu.slotId, 1);
-
-        // Hide the item sprite on the source Pokemon before showing it on cursor
-        if (sPartyMenuBoxes[gPartyMenu.slotId].itemSpriteId != MAX_SPRITES)
-            gSprites[sPartyMenuBoxes[gPartyMenu.slotId].itemSpriteId].invisible = TRUE;
 
         CreateSelectFrame(&sPartyMenuBoxes[gPartyMenu.slotId], gPartyMenu.slotId);
         CreateHoverSprite(&sPartyMenuBoxes[gPartyMenu.slotId], gPartyMenu.slotId);
@@ -10548,7 +10470,7 @@ static void PrintHowManyItemsWindow(u8 taskId)
     u8 spriteId;
 
     CreateQuantityFrameSprites(sPartyMenuInternal->quantityFrameSpriteIds, sPartyMenuInternal->spinnerArrowSpriteIds,
-                               QUANTITY_FRAME_X, QUANTITY_FRAME_Y, 1, 0);
+                               QUANTITY_FRAME_X, QUANTITY_FRAME_Y, PARTY_OBJ_PRIORITY_1, PARTY_SUBPRIORITY_QUANTITY_SPINNER);
     spriteId = sPartyMenuInternal->quantityFrameSpriteIds[0];
     if (spriteId == SPRITE_NONE)
         return;
