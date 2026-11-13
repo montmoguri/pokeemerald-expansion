@@ -13,6 +13,7 @@
 #include "palette.h"
 #include "pokedex.h"
 #include "pokedex_area_region_map.h"
+#include "pokedex_common.h"
 #include "scanline_effect.h"
 #include "sound.h"
 #include "sprite.h"
@@ -276,7 +277,7 @@ static const u32 sSwShPokedex_BG3a_Tilemap[]        = INCGFX_U32("graphics/poked
 static const u32 sSwShPokedex_BG3b_Tilemap[]        = INCGFX_U32("graphics/pokedex/swsh/bg3b.bin", ".smolTM");
 static const u32 sSwShPokedex_BG2List_Tilemap[]     = INCGFX_U32("graphics/pokedex/swsh/bg2_list.bin", ".smolTM");
 static const u32 sSwShPokedex_BG2Entry_Tilemap[]    = INCGFX_U32("graphics/pokedex/swsh/bg2_entry.bin", ".smolTM");
-static const u8 sCaughtBall_Gfx[]                   = INCGFX_U8("graphics/pokedex/swsh/caught_ball.png", ".4bpp");
+static const u8 sCaughtBallSwSh_Gfx[]                = INCGFX_U8("graphics/pokedex/swsh/caught_ball.png", ".4bpp");
 
 static const u32 sHoverBar_Gfx[]                    = INCGFX_U32("graphics/pokedex/swsh/hover_bar.png", ".4bpp.smol");
 static const u16 sHoverBar_Pal[]                    = INCGFX_U16("graphics/pokedex/swsh/hover_bar.png", ".gbapal");
@@ -293,6 +294,30 @@ static const u8 sTextColors[][3] =
     [COLORID_LIST_HOVER_NAME]   = {0, 1, 2 },
     [COLORID_ENTRY_MAIN]        = {0, 5, 8 },
     [COLORID_ENTRY_LABEL]       = {0, 5, 3 },
+};
+
+struct SortRow
+{
+    u8 order;
+    u8 flagId;
+    const u8 *label;
+};
+
+enum
+{
+    SORT_ROW_NUMBER,
+    SORT_ROW_NAME,
+    SORT_ROW_WEIGHT,
+    SORT_ROW_HEIGHT,
+    SORT_ROW_COUNT,
+};
+
+static const struct SortRow sSortRows[SORT_ROW_COUNT] =
+{
+    [SORT_ROW_NUMBER] = {ORDER_NUMERICAL,    FLAG_GET_SEEN,   COMPOUND_STRING("By Number")},
+    [SORT_ROW_NAME]   = {ORDER_ALPHABETICAL, FLAG_GET_SEEN,   COMPOUND_STRING("A {RIGHT_ARROW} Z")},
+    [SORT_ROW_WEIGHT] = {ORDER_HEAVIEST,     FLAG_GET_CAUGHT, COMPOUND_STRING("Heaviest {RIGHT_ARROW} Lightest")},
+    [SORT_ROW_HEIGHT] = {ORDER_TALLEST,      FLAG_GET_CAUGHT, COMPOUND_STRING("Tallest {RIGHT_ARROW} Shortest")},
 };
 
 static const u32 *const sBg2Tilemaps[] =
@@ -588,7 +613,7 @@ static void CB2_SwShPokedex(void)
 
 static void BlitCaughtBall(u32 windowId, enum DexBall ball, u32 x, u32 y)
 {
-    BlitBitmapToWindow(windowId, sCaughtBall_Gfx + ball * BALL_TILE_COUNT * TILE_SIZE_4BPP, x, y, BALL_WIDTH, BALL_HEIGHT);
+    BlitBitmapToWindow(windowId, sCaughtBallSwSh_Gfx + ball * BALL_TILE_COUNT * TILE_SIZE_4BPP, x, y, BALL_WIDTH, BALL_HEIGHT);
 }
 
 static void PrintDexText(u32 windowId, u32 fontId, u32 x, u32 y, enum DexTextColor color, const u8 *str)
@@ -603,10 +628,113 @@ static void PrintCount(u32 windowId, u32 x, u32 count)
                  LIST_TOP_BAR_TEXT_Y, COLORID_LIST_COUNT_NUM, gStringVar1);
 }
 
+static u32 GetActiveSortRow(void)
+{
+    for (u32 row = 0; row < SORT_ROW_COUNT; row++)
+    {
+        if (sSortRows[row].order == gSaveBlock2Ptr->pokedex.order)
+        {
+            return row;
+        }
+    }
+    return SORT_ROW_NUMBER;
+}
+
+static s32 CompareSpeciesNames(const u8 *a, const u8 *b)
+{
+    while (*a == *b && *a != EOS)
+    {
+        a++;
+        b++;
+    }
+    return (*a == EOS ? -1 : *a) - (*b == EOS ? -1 : *b);
+}
+
+static s32 CompareDescending(u32 a, u32 b)
+{
+    return (a == b) ? 0 : (a > b ? -1 : 1);
+}
+
+static s32 CompareListEntries(u32 row, const u16 *speciesMap, u32 natNumA, u32 natNumB)
+{
+    enum Species speciesA = speciesMap[natNumA];
+    enum Species speciesB = speciesMap[natNumB];
+    s32 result = 0;
+
+    switch (row)
+    {
+    case SORT_ROW_NAME:
+        result = CompareSpeciesNames(GetSpeciesName(speciesA), GetSpeciesName(speciesB));
+        break;
+    case SORT_ROW_WEIGHT:
+        result = CompareDescending(GetSpeciesWeight(speciesA), GetSpeciesWeight(speciesB));
+        break;
+    case SORT_ROW_HEIGHT:
+        result = CompareDescending(GetSpeciesHeight(speciesA), GetSpeciesHeight(speciesB));
+        break;
+    }
+
+    return (result != 0) ? result : (s32)natNumA - (s32)natNumB;
+}
+
+static void BuildSortedDexList(u32 row)
+{
+    u16 *speciesMap = AllocZeroed((NATIONAL_DEX_COUNT + 1) * sizeof(u16));
+
+    sPokedex->listCount = 0;
+    for (u32 natNum = 1; natNum <= NATIONAL_DEX_COUNT; natNum++)
+    {
+        if (GetSetPokedexFlag(natNum, sSortRows[row].flagId))
+        {
+            sPokedex->listNatNum[sPokedex->listCount++] = natNum;
+        }
+    }
+
+    for (u32 species = 1; species < NUM_SPECIES; species++)
+    {
+        if (!IsSpeciesEnabled(species))
+        {
+            continue;
+        }
+
+        u32 natNum = SpeciesToNationalPokedexNum(species);
+
+        if (speciesMap[natNum] == SPECIES_NONE)
+        {
+            speciesMap[natNum] = species;
+        }
+    }
+
+    for (u32 gap = sPokedex->listCount / 2; gap > 0; gap /= 2)
+    {
+        for (u32 i = gap; i < sPokedex->listCount; i++)
+        {
+            u16 natNum = sPokedex->listNatNum[i];
+            u32 j = i;
+
+            while (j >= gap && CompareListEntries(row, speciesMap, sPokedex->listNatNum[j - gap], natNum) > 0)
+            {
+                sPokedex->listNatNum[j] = sPokedex->listNatNum[j - gap];
+                j -= gap;
+            }
+            sPokedex->listNatNum[j] = natNum;
+        }
+    }
+
+    Free(speciesMap);
+}
+
 static void BuildDexList(void)
 {
+    u32 row = GetActiveSortRow();
     u32 first = 0;
     u32 last = 0;
+
+    if (row != SORT_ROW_NUMBER)
+    {
+        BuildSortedDexList(row);
+        return;
+    }
 
     for (u32 natNum = 1; natNum <= NATIONAL_DEX_COUNT; natNum++)
     {
@@ -1117,7 +1245,8 @@ static void MoveEntryCursor(s32 delta)
 
 static void PrintTopBar(void)
 {
-    const u8 *sortStr = COMPOUND_STRING("By Number");
+    const u8 *sortStr = sSortRows[GetActiveSortRow()].label;
+    u32 sortFont = GetFontIdToFit(sortStr, FONT_NARROW, 0, WIN_LIST_SORT_TYPE_WIDTH * TILE_WIDTH);
     bool32 national = (gSaveBlock2Ptr->pokedex.mode == DEX_MODE_NATIONAL);
     u32 caught = national ? GetNationalPokedexCount(FLAG_GET_CAUGHT) : GetHoennPokedexCount(FLAG_GET_CAUGHT);
     u32 seen = national ? GetNationalPokedexCount(FLAG_GET_SEEN) : GetHoennPokedexCount(FLAG_GET_SEEN);
@@ -1127,7 +1256,7 @@ static void PrintTopBar(void)
         FillWindowPixelBuffer(i, PIXEL_FILL(0));
     }
 
-    PrintDexText(WIN_LIST_SORT_TYPE, FONT_NARROW, GetStringCenterAlignXOffset(FONT_NARROW, sortStr, WIN_LIST_SORT_TYPE_WIDTH * TILE_WIDTH),
+    PrintDexText(WIN_LIST_SORT_TYPE, sortFont, GetStringCenterAlignXOffset(sortFont, sortStr, WIN_LIST_SORT_TYPE_WIDTH * TILE_WIDTH),
                  LIST_TOP_BAR_TEXT_Y, COLORID_LIST_SORT_TYPE, sortStr);
 
     BlitCaughtBall(WIN_LIST_CAUGHT_SEEN_NUM, BALL_CAUGHT_COLOR, CAUGHT_BALL_X, LIST_TOP_BAR_TEXT_Y);
