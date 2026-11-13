@@ -944,6 +944,7 @@ static void SpriteCB_DexMon(struct Sprite *sprite)
         {
             StopCryAndClearCrySongs();
             PlayCry_Normal(sprite->sSpecies, 0);
+            sprite->sPlayCry = FALSE;
         }
         sprite->sDontFlip = TRUE;
         PokemonSummaryDoMonAnimation(sprite, sprite->sSpecies, FALSE);
