@@ -263,6 +263,7 @@ struct SwShPokedex
     bool8 entryStale;
     u8 spriteAlpha;
     u8 monAlpha;
+    bool8 monStale;
     u8 bg2Page;
     u8 bg2Alpha;
     u8 bg3White;
@@ -852,12 +853,19 @@ static void FormatWeight(u8 *dst, enum Species species)
     StringCopy(dst, COMPOUND_STRING("{CLEAR 2}lb"));
 }
 
+static void ClearRow(u32 row)
+{
+    u32 rowSize = WIN_LIST_WIDTH * (LIST_ROW_HEIGHT / TILE_HEIGHT) * TILE_SIZE_4BPP;
+
+    CpuFastFill8(PIXEL_FILL(0), gWindows[WIN_LIST].tileData + row * rowSize, rowSize);
+}
+
 static void PrintRow(u32 row)
 {
     u32 index = sPokedex->listScroll + row;
     u32 y = row * LIST_ROW_HEIGHT;
 
-    FillWindowPixelRect(WIN_LIST, PIXEL_FILL(0), 0, y, WIN_LIST_WIDTH * TILE_WIDTH, LIST_ROW_HEIGHT);
+    ClearRow(row);
     if (index >= sPokedex->listCount)
     {
         return;
@@ -1189,6 +1197,7 @@ static void SpriteCB_DexMon(struct Sprite *sprite)
 
 static void UpdateMonSprite(void)
 {
+    sPokedex->monStale = FALSE;
     DestroyMonSprite();
     if (!IsListIndexSeen(sPokedex->listCursor))
     {
@@ -1358,7 +1367,7 @@ static void MoveListCursor(s32 delta, bool32 allowWrap)
     PrintRow(sPokedex->listCursor - sPokedex->listScroll);
     CopyWindowToVram(WIN_LIST, COPYWIN_GFX);
     SlideListSprites();
-    UpdateMonSprite();
+    sPokedex->monStale = TRUE;
 }
 
 static void MoveEntryCursor(s32 delta)
@@ -1369,7 +1378,7 @@ static void MoveEntryCursor(s32 delta)
         {
             SeekListTo(index);
             SlideListSprites();
-            UpdateMonSprite();
+            sPokedex->monStale = TRUE;
             sPokedex->entryStale = TRUE;
             return;
         }
@@ -1881,6 +1890,10 @@ static void HandleSortMenuInput(void)
 
 static void Task_SwShPokedexInput(u8 taskId)
 {
+    if (sPokedex->monStale)
+    {
+        UpdateMonSprite();
+    }
     UpdateBg3Slide();
     UpdatePageTransition();
     if (SWSH_POKEDEX_MON_IDLE_ANIMS)
