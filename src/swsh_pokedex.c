@@ -675,6 +675,23 @@ static u32 GetActiveSortRow(void)
     return SORT_ROW_NUMBER;
 }
 
+static s32 GetNameSortKey(u32 c)
+{
+    if (c == EOS)
+    {
+        return -1;
+    }
+    if (c >= CHAR_0 && c <= CHAR_9)
+    {
+        return c - CHAR_0 + CHAR_A;
+    }
+    if (c >= CHAR_A)
+    {
+        return c + CHAR_9 - CHAR_0 + 1;
+    }
+    return c;
+}
+
 static s32 CompareSpeciesNames(const u8 *a, const u8 *b)
 {
     while (*a == *b && *a != EOS)
@@ -682,7 +699,7 @@ static s32 CompareSpeciesNames(const u8 *a, const u8 *b)
         a++;
         b++;
     }
-    return (*a == EOS ? -1 : *a) - (*b == EOS ? -1 : *b);
+    return GetNameSortKey(*a) - GetNameSortKey(*b);
 }
 
 static s32 CompareDescending(u32 a, u32 b)
@@ -804,6 +821,37 @@ static void PrintDexNumber(u32 windowId, u32 x, u32 y, enum DexTextColor color, 
     PrintDexText(windowId, FONT_SMALL, x + GetStringWidth(FONT_NARROW, prefix, 0), y + DEX_SMALL_FONT_Y, color, gStringVar1);
 }
 
+static void FormatHeight(u8 *dst, enum Species species)
+{
+    u32 inches = GetSpeciesHeight(species) * 10000 / CM_PER_INCH_FACTOR;
+
+    if (inches % 10 >= 5)
+    {
+        inches += 10;
+    }
+    u32 feet = inches / INCHES_IN_FOOT_FACTOR;
+    inches = (inches - feet * INCHES_IN_FOOT_FACTOR) / 10;
+    dst = ConvertIntToDecimalStringN(dst, feet, STR_CONV_MODE_LEFT_ALIGN, ENTRY_FEET_DIGITS);
+    *dst++ = CHAR_SGL_QUOTE_RIGHT;
+    dst = ConvertIntToDecimalStringN(dst, inches, STR_CONV_MODE_LEFT_ALIGN, ENTRY_INCHES_DIGITS);
+    *dst++ = CHAR_DBL_QUOTE_RIGHT;
+    *dst = EOS;
+}
+
+static void FormatWeight(u8 *dst, enum Species species)
+{
+    u32 lbs = (u32)((u64)GetSpeciesWeight(species) * 10000000 / DECAGRAMS_IN_POUND);
+
+    if (lbs % 10 >= 5)
+    {
+        lbs += 10;
+    }
+    dst = ConvertIntToDecimalStringN(dst, lbs / 100, STR_CONV_MODE_LEFT_ALIGN, ENTRY_POUNDS_DIGITS);
+    *dst++ = CHAR_DEC_SEPARATOR;
+    dst = ConvertIntToDecimalStringN(dst, lbs / 10 % 10, STR_CONV_MODE_LEFT_ALIGN, 1);
+    StringCopy(dst, COMPOUND_STRING("{CLEAR 2}lb"));
+}
+
 static void PrintRow(u32 row)
 {
     u32 index = sPokedex->listScroll + row;
@@ -816,6 +864,7 @@ static void PrintRow(u32 row)
     }
 
     u32 natNum = sPokedex->listNatNum[index];
+    enum Species species = NationalPokedexNumToSpecies(natNum);
     bool32 hover = (index == sPokedex->listCursor);
     bool32 seen = IsListIndexSeen(index);
     enum DexTextColor indexColor = COLORID_LIST_UNSEEN;
@@ -827,7 +876,20 @@ static void PrintRow(u32 row)
         nameColor = hover ? COLORID_LIST_HOVER_NAME : COLORID_LIST_NORMAL;
     }
 
-    PrintDexNumber(WIN_LIST, LIST_INDEX_X, y, indexColor, natNum);
+    switch (GetActiveSortRow())
+    {
+    case SORT_ROW_WEIGHT:
+        FormatWeight(gStringVar1, species);
+        PrintDexText(WIN_LIST, FONT_SMALL, LIST_INDEX_X, y + DEX_SMALL_FONT_Y, indexColor, gStringVar1);
+        break;
+    case SORT_ROW_HEIGHT:
+        FormatHeight(gStringVar1, species);
+        PrintDexText(WIN_LIST, FONT_SMALL, LIST_INDEX_X, y + DEX_SMALL_FONT_Y, indexColor, gStringVar1);
+        break;
+    default:
+        PrintDexNumber(WIN_LIST, LIST_INDEX_X, y, indexColor, natNum);
+        break;
+    }
 
     if (!seen)
     {
@@ -835,7 +897,7 @@ static void PrintRow(u32 row)
         return;
     }
 
-    const u8 *name = GetSpeciesName(NationalPokedexNumToSpecies(natNum));
+    const u8 *name = GetSpeciesName(species);
 
     PrintDexText(WIN_LIST, GetFontIdToFit(name, FONT_NARROW, 0, LIST_NAME_FIT_WIDTH), LIST_NAME_X, y, nameColor, name);
     if (GetSetPokedexFlag(natNum, FLAG_GET_CAUGHT))
@@ -1366,30 +1428,9 @@ static void PrintEntryStats(enum Species species, bool32 caught)
 
     if (caught)
     {
-        u32 inches = GetSpeciesHeight(species) * 10000 / CM_PER_INCH_FACTOR;
-        u32 lbs = (u32)((u64)GetSpeciesWeight(species) * 10000000 / DECAGRAMS_IN_POUND);
-
-        if (inches % 10 >= 5)
-        {
-            inches += 10;
-        }
-        u32 feet = inches / INCHES_IN_FOOT_FACTOR;
-        inches = (inches - feet * INCHES_IN_FOOT_FACTOR) / 10;
-        u8 *str = ConvertIntToDecimalStringN(gStringVar4, feet, STR_CONV_MODE_LEFT_ALIGN, ENTRY_FEET_DIGITS);
-        *str++ = CHAR_SGL_QUOTE_RIGHT;
-        str = ConvertIntToDecimalStringN(str, inches, STR_CONV_MODE_LEFT_ALIGN, ENTRY_INCHES_DIGITS);
-        *str++ = CHAR_DBL_QUOTE_RIGHT;
-        *str = EOS;
+        FormatHeight(gStringVar4, species);
         PrintEntryMeasurement(ENTRY_HEIGHT_X, ENTRY_HEIGHT_SPAN, gStringVar4);
-
-        if (lbs % 10 >= 5)
-        {
-            lbs += 10;
-        }
-        str = ConvertIntToDecimalStringN(gStringVar4, lbs / 100, STR_CONV_MODE_LEFT_ALIGN, ENTRY_POUNDS_DIGITS);
-        *str++ = CHAR_DEC_SEPARATOR;
-        str = ConvertIntToDecimalStringN(str, lbs / 10 % 10, STR_CONV_MODE_LEFT_ALIGN, 1);
-        StringCopy(str, COMPOUND_STRING("{CLEAR 2}lb"));
+        FormatWeight(gStringVar4, species);
         PrintEntryMeasurement(ENTRY_WEIGHT_X, ENTRY_WEIGHT_SPAN, gStringVar4);
     }
     else
