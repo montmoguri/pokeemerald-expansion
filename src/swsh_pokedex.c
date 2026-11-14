@@ -22,6 +22,7 @@
 #include "swsh_utils.h"
 #include "task.h"
 #include "text.h"
+#include "text_window.h"
 #include "window.h"
 #include "constants/rgb.h"
 #include "swsh_pokedex.h"
@@ -74,6 +75,10 @@
 #define WIN_PROMPT_WIDTH                28
 #define WIN_PROMPT_HEIGHT               2
 
+#define WIN_SORT_MENU_WIDTH             7
+#define WIN_SORT_MENU_HEIGHT            10
+#define WIN_SORT_MENU_FRAME_TILES       9
+
 #define WIN_BASE_BLOCK_AFTER(prev)  (WIN_##prev##_BASE_BLOCK + WIN_##prev##_WIDTH * WIN_##prev##_HEIGHT)
 
 enum
@@ -87,7 +92,11 @@ enum
     WIN_ENTRY_DESCRIPTION_BASE_BLOCK    = WIN_BASE_BLOCK_AFTER(ENTRY_CATEGORY),
     WIN_ENTRY_STATS_BASE_BLOCK          = WIN_BASE_BLOCK_AFTER(ENTRY_DESCRIPTION),
     WIN_PROMPT_BASE_BLOCK               = max(WIN_BASE_BLOCK_AFTER(LIST_REGION), WIN_BASE_BLOCK_AFTER(ENTRY_STATS)),
+    WIN_SORT_MENU_BASE_BLOCK            = WIN_BASE_BLOCK_AFTER(LIST_REGION),
+    WIN_SORT_MENU_FRAME_BASE_TILE       = WIN_BASE_BLOCK_AFTER(SORT_MENU),
 };
+
+STATIC_ASSERT(WIN_SORT_MENU_FRAME_BASE_TILE + WIN_SORT_MENU_FRAME_TILES <= WIN_PROMPT_BASE_BLOCK, SortMenuOverlapsPrompt);
 
 #define BALL_WIDTH              8
 #define BALL_HEIGHT             16
@@ -181,6 +190,14 @@ enum
 #define TYPE_ICON_PAL_COUNT     3
 #define SUBPRIORITY_TYPE_ICON   SUBPRIORITY_MON
 
+#define SORT_MENU_TEXT_X            6
+#define SORT_MENU_TEXT_Y            1
+#define SORT_MENU_ROW_HEIGHT        16
+#define SORT_MENU_SPRITE_PRIORITY   0
+#define SORT_MENU_ROW_CENTER_Y(row) (sWindowTemplates[WIN_SORT_MENU].tilemapTop * TILE_HEIGHT + SORT_MENU_ROW_HEIGHT / 2 + SORT_MENU_ROW_HEIGHT * (row))
+#define SORT_MENU_CURSOR_X          ((sWindowTemplates[WIN_SORT_MENU].tilemapLeft * TILE_WIDTH + SORT_MENU_TEXT_X) \
+                                        - ((sWindowTemplates[WIN_LIST].tilemapLeft * TILE_WIDTH + LIST_INDEX_X) - CURSOR_X))
+
 #define SLIDE_FRAMES            8
 #define SLIDE_FRAMES_HELD       1
 #define SLIDE_FRAMES_INTERRUPT  2
@@ -203,6 +220,7 @@ enum DexWindow
     WIN_ENTRY_DESCRIPTION,
     WIN_ENTRY_STATS,
     WIN_PROMPT,
+    WIN_SORT_MENU,
     WIN_COUNT,
 };
 
@@ -229,6 +247,7 @@ enum DexTextColor
     COLORID_ENTRY_INDEX = COLORID_LIST_HOVER_INDEX,
     COLORID_ENTRY_NAME = COLORID_LIST_HOVER_NAME,
     COLORID_PROMPT = COLORID_LIST_HOVER_NAME,
+    COLORID_MENU_TEXT = COLORID_ENTRY_MAIN,
 };
 
 struct SwShPokedex
@@ -262,6 +281,8 @@ struct SwShPokedex
     u8 typeIconCount;
     u16 monAnimTimer;
     u8 cursorAnimId;
+    bool8 sortMenuOpen;
+    u8 sortMenuRow;
     u8 scrollThumbAnimId;
     u32 cursorBobAnimId;
 };
@@ -300,6 +321,7 @@ struct SortRow
 {
     u8 order;
     u8 flagId;
+    const u8 *menuText;
     const u8 *label;
 };
 
@@ -312,12 +334,15 @@ enum
     SORT_ROW_COUNT,
 };
 
+#define SORT_MENU_ROW_BACK      SORT_ROW_COUNT
+#define SORT_MENU_ROW_COUNT     (SORT_ROW_COUNT + 1)
+
 static const struct SortRow sSortRows[SORT_ROW_COUNT] =
 {
-    [SORT_ROW_NUMBER] = {ORDER_NUMERICAL,    FLAG_GET_SEEN,   COMPOUND_STRING("By Number")},
-    [SORT_ROW_NAME]   = {ORDER_ALPHABETICAL, FLAG_GET_SEEN,   COMPOUND_STRING("A {RIGHT_ARROW} Z")},
-    [SORT_ROW_WEIGHT] = {ORDER_HEAVIEST,     FLAG_GET_CAUGHT, COMPOUND_STRING("Heaviest {RIGHT_ARROW} Lightest")},
-    [SORT_ROW_HEIGHT] = {ORDER_TALLEST,      FLAG_GET_CAUGHT, COMPOUND_STRING("Tallest {RIGHT_ARROW} Shortest")},
+    [SORT_ROW_NUMBER] = {ORDER_NUMERICAL,    FLAG_GET_SEEN,   COMPOUND_STRING("By Number"), COMPOUND_STRING("By Number")},
+    [SORT_ROW_NAME]   = {ORDER_ALPHABETICAL, FLAG_GET_SEEN,   COMPOUND_STRING("By Name"),   COMPOUND_STRING("A {RIGHT_ARROW} Z")},
+    [SORT_ROW_WEIGHT] = {ORDER_HEAVIEST,     FLAG_GET_CAUGHT, COMPOUND_STRING("By Weight"), COMPOUND_STRING("Heaviest {RIGHT_ARROW} Lightest")},
+    [SORT_ROW_HEIGHT] = {ORDER_TALLEST,      FLAG_GET_CAUGHT, COMPOUND_STRING("By Height"), COMPOUND_STRING("Tallest {RIGHT_ARROW} Shortest")},
 };
 
 static const u32 *const sBg2Tilemaps[] =
@@ -457,6 +482,16 @@ static const struct WindowTemplate sWindowTemplates[] =
         .height = WIN_PROMPT_HEIGHT,
         .paletteNum = DEX_TEXT_PAL_NUM,
         .baseBlock = WIN_PROMPT_BASE_BLOCK,
+    },
+    [WIN_SORT_MENU] =
+    {
+        .bg = 0,
+        .tilemapLeft = 22,
+        .tilemapTop = 7,
+        .width = WIN_SORT_MENU_WIDTH,
+        .height = WIN_SORT_MENU_HEIGHT,
+        .paletteNum = DEX_TEXT_PAL_NUM,
+        .baseBlock = WIN_SORT_MENU_BASE_BLOCK,
     },
     DUMMY_WIN_TEMPLATE,
 };
@@ -894,7 +929,18 @@ static void SpriteCB_SlideCursorY(struct Sprite *sprite)
     UpdateCursorBob(sprite, sPokedex->cursorBobAnimId);
 
     sprite->y = ReadComfyAnimValueSmooth(&gComfyAnims[sPokedex->cursorAnimId]);
-    gSprites[sPokedex->hoverBarSpriteId].y = sprite->y;
+    if (sPokedex->sortMenuOpen)
+    {
+        sprite->x = SORT_MENU_CURSOR_X;
+        sprite->oam.priority = SORT_MENU_SPRITE_PRIORITY;
+        gSprites[sPokedex->hoverBarSpriteId].y = LIST_ROW_CENTER_Y(sPokedex->listCursor - sPokedex->listScroll);
+    }
+    else
+    {
+        sprite->x = CURSOR_X;
+        sprite->oam.priority = LIST_SPRITE_PRIORITY;
+        gSprites[sPokedex->hoverBarSpriteId].y = sprite->y;
+    }
     gSprites[sPokedex->hoverBarSpriteId].invisible = !(sPokedex->spriteAlpha > 0 && IsListIndexSeen(sPokedex->listCursor));
 }
 
@@ -1133,23 +1179,40 @@ static void RunMonIdleTimer(void)
 #undef sDontFlip
 #undef sPlayCry
 
-static void SlideListSprites(void)
+static u32 GetSlideDuration(void)
+{
+    if (!gComfyAnims[sPokedex->cursorAnimId].completed)
+    {
+        return (gMain.heldKeys & (DPAD_UP | DPAD_DOWN)) ? SLIDE_FRAMES_HELD : SLIDE_FRAMES_INTERRUPT;
+    }
+    return SLIDE_FRAMES;
+}
+
+static void SlideCursorTo(u32 y, u32 durationFrames)
 {
     struct ComfyAnim *cursorAnim = &gComfyAnims[sPokedex->cursorAnimId];
-    struct ComfyAnim *thumbAnim = &gComfyAnims[sPokedex->scrollThumbAnimId];
-    u32 durationFrames = SLIDE_FRAMES;
-
-    if (!cursorAnim->completed)
-    {
-        durationFrames = (gMain.heldKeys & (DPAD_UP | DPAD_DOWN)) ? SLIDE_FRAMES_HELD : SLIDE_FRAMES_INTERRUPT;
-    }
 
     InitComfyAnim_Easing(&(struct ComfyAnimEasingConfig){
         .from = cursorAnim->position,
-        .to = Q_24_8(LIST_ROW_CENTER_Y(sPokedex->listCursor - sPokedex->listScroll)),
+        .to = Q_24_8(y),
         .durationFrames = durationFrames,
         .easingFunc = ComfyAnimEasing_EaseOutCubic,
     }, cursorAnim);
+}
+
+static void SnapCursorTo(u32 y)
+{
+    InitComfyAnim_Easing(&(struct ComfyAnimEasingConfig){
+        .from = Q_24_8(y),
+        .to = Q_24_8(y),
+        .durationFrames = 1,
+        .easingFunc = ComfyAnimEasing_EaseOutCubic,
+    }, &gComfyAnims[sPokedex->cursorAnimId]);
+}
+
+static void SlideScrollThumb(u32 durationFrames)
+{
+    struct ComfyAnim *thumbAnim = &gComfyAnims[sPokedex->scrollThumbAnimId];
 
     if (sPokedex->listCount > LIST_ROWS_SHOWN)
     {
@@ -1160,6 +1223,14 @@ static void SlideListSprites(void)
             .easingFunc = ComfyAnimEasing_EaseOutCubic,
         }, thumbAnim);
     }
+}
+
+static void SlideListSprites(void)
+{
+    u32 durationFrames = GetSlideDuration();
+
+    SlideCursorTo(LIST_ROW_CENTER_Y(sPokedex->listCursor - sPokedex->listScroll), durationFrames);
+    SlideScrollThumb(durationFrames);
 }
 
 static void SeekListTo(u32 index)
@@ -1664,6 +1735,109 @@ static void Task_ExitSwShPokedex(u8 taskId)
     }
 }
 
+static void OpenSortMenu(void)
+{
+    LoadUserWindowBorderGfx(WIN_SORT_MENU, WIN_SORT_MENU_FRAME_BASE_TILE, BG_PLTT_ID(STD_WINDOW_PALETTE_NUM));
+    DrawStdFrameWithCustomTileAndPalette(WIN_SORT_MENU, FALSE, WIN_SORT_MENU_FRAME_BASE_TILE, STD_WINDOW_PALETTE_NUM);
+    for (u32 row = 0; row < SORT_ROW_COUNT; row++)
+    {
+        PrintDexText(WIN_SORT_MENU, FONT_SHORT_NARROW, SORT_MENU_TEXT_X, row * SORT_MENU_ROW_HEIGHT + SORT_MENU_TEXT_Y,
+                     COLORID_MENU_TEXT, sSortRows[row].menuText);
+    }
+    PrintDexText(WIN_SORT_MENU, FONT_SHORT_NARROW, SORT_MENU_TEXT_X, SORT_MENU_ROW_BACK * SORT_MENU_ROW_HEIGHT + SORT_MENU_TEXT_Y,
+                 COLORID_MENU_TEXT, COMPOUND_STRING("Back"));
+    CopyWindowToVram(WIN_SORT_MENU, COPYWIN_FULL);
+
+    sPokedex->sortMenuOpen = TRUE;
+    sPokedex->sortMenuRow = GetActiveSortRow();
+    SnapCursorTo(SORT_MENU_ROW_CENTER_Y(sPokedex->sortMenuRow));
+}
+
+static void CloseSortMenu(void)
+{
+    ClearStdWindowAndFrameToTransparent(WIN_SORT_MENU, TRUE);
+    sPokedex->sortMenuOpen = FALSE;
+    SnapCursorTo(LIST_ROW_CENTER_Y(sPokedex->listCursor - sPokedex->listScroll));
+}
+
+static void MoveSortMenuCursor(s32 delta, bool32 allowWrap)
+{
+    u32 lastRow = SORT_MENU_ROW_COUNT - 1;
+    s32 target = (s32)sPokedex->sortMenuRow + delta;
+    u32 row;
+
+    if (target < 0)
+    {
+        row = (allowWrap && sPokedex->sortMenuRow == 0) ? lastRow : 0;
+    }
+    else if (target > (s32)lastRow)
+    {
+        row = (allowWrap && sPokedex->sortMenuRow == lastRow) ? 0 : lastRow;
+    }
+    else
+    {
+        row = target;
+    }
+
+    if (row == sPokedex->sortMenuRow)
+    {
+        return;
+    }
+
+    sPokedex->sortMenuRow = row;
+    SlideCursorTo(SORT_MENU_ROW_CENTER_Y(row), GetSlideDuration());
+}
+
+static void ApplySortRow(u32 row)
+{
+    u32 oldNatNum = sPokedex->listNatNum[sPokedex->listCursor];
+    u32 index = 0;
+
+    gSaveBlock2Ptr->pokedex.order = sSortRows[row].order;
+    BuildDexList();
+    for (u32 i = 0; i < sPokedex->listCount; i++)
+    {
+        if (sPokedex->listNatNum[i] == oldNatNum)
+        {
+            index = i;
+            break;
+        }
+    }
+    SeekListTo(index);
+    PrintAll();
+    CopyWindowToVram(WIN_LIST, COPYWIN_GFX);
+    PrintTopBar();
+    SlideScrollThumb(SLIDE_FRAMES);
+    if (sPokedex->listNatNum[sPokedex->listCursor] != oldNatNum)
+    {
+        UpdateMonSprite();
+    }
+}
+
+static void HandleSortMenuInput(void)
+{
+    if (JOY_NEW(A_BUTTON))
+    {
+        if (sPokedex->sortMenuRow != SORT_MENU_ROW_BACK && sPokedex->sortMenuRow != GetActiveSortRow())
+        {
+            ApplySortRow(sPokedex->sortMenuRow);
+        }
+        CloseSortMenu();
+    }
+    else if (JOY_NEW(B_BUTTON))
+    {
+        CloseSortMenu();
+    }
+    else if (JOY_REPEAT(DPAD_UP))
+    {
+        MoveSortMenuCursor(-1, JOY_NEW(DPAD_UP));
+    }
+    else if (JOY_REPEAT(DPAD_DOWN))
+    {
+        MoveSortMenuCursor(1, JOY_NEW(DPAD_DOWN));
+    }
+}
+
 static void Task_SwShPokedexInput(u8 taskId)
 {
     UpdateBg3Slide();
@@ -1679,6 +1853,11 @@ static void Task_SwShPokedexInput(u8 taskId)
     switch (sPokedex->page)
     {
     case DEX_PAGE_LIST:
+        if (sPokedex->sortMenuOpen)
+        {
+            HandleSortMenuInput();
+            break;
+        }
         if (JOY_NEW(A_BUTTON))
         {
             if (IsListIndexSeen(sPokedex->listCursor))
@@ -1690,6 +1869,10 @@ static void Task_SwShPokedexInput(u8 taskId)
         {
             BeginNormalPaletteFade(PALETTES_ALL, 0, 0, 16, RGB_BLACK);
             gTasks[taskId].func = Task_ExitSwShPokedex;
+        }
+        else if (JOY_NEW(SELECT_BUTTON) && sPokedex->bg1Page == DEX_PAGE_LIST && sPokedex->bg1Alpha == BLEND_MAX)
+        {
+            OpenSortMenu();
         }
         else if (JOY_REPEAT(DPAD_UP))
         {
