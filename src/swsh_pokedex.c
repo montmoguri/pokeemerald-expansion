@@ -302,6 +302,7 @@ static void SpriteCB_SlideCursorY(struct Sprite *);
 static void SpriteCB_ScrollThumb(struct Sprite *);
 
 static EWRAM_DATA struct SwShPokedex *sPokedex = NULL;
+static EWRAM_DATA u16 sLastNatNum = 0;
 
 static const u32 sSwShPokedex_Gfx[]                 = INCGFX_U32("graphics/pokedex/swsh/tiles.png", ".4bpp.smol");
 static const u16 sSwShPokedex_Pal[]                 = INCGFX_U16("graphics/pokedex/swsh/tiles.png", ".gbapal");
@@ -1314,6 +1315,18 @@ static void SlideListSprites(void)
     SlideScrollThumb(durationFrames);
 }
 
+static u32 GetListIndex(u32 natNum)
+{
+    for (u32 i = 0; i < sPokedex->listCount; i++)
+    {
+        if (sPokedex->listNatNum[i] == natNum)
+        {
+            return i;
+        }
+    }
+    return 0;
+}
+
 static void SeekListTo(u32 index)
 {
     u32 top = 0;
@@ -1890,6 +1903,7 @@ static void Task_ExitSwShPokedex(u8 taskId)
         UnsetBgTilemapBuffer(1);
         UnsetBgTilemapBuffer(2);
         UnsetBgTilemapBuffer(3);
+        sLastNatNum = sPokedex->listNatNum[sPokedex->listCursor];
         TRY_FREE_AND_SET_NULL(sPokedex);
         DestroyTask(taskId);
         SetMainCallback2(CB2_ReturnToFieldWithOpenMenu);
@@ -1952,19 +1966,10 @@ static void MoveSortMenuCursor(s32 delta, bool32 allowWrap)
 static void ApplySortRow(u32 row)
 {
     u32 oldNatNum = sPokedex->listNatNum[sPokedex->listCursor];
-    u32 index = 0;
 
     gSaveBlock2Ptr->pokedex.order = sSortRows[row].order;
     BuildDexList();
-    for (u32 i = 0; i < sPokedex->listCount; i++)
-    {
-        if (sPokedex->listNatNum[i] == oldNatNum)
-        {
-            index = i;
-            break;
-        }
-    }
-    SeekListTo(index);
+    SeekListTo(GetListIndex(oldNatNum));
     PrintAll();
     CopyWindowToVram(WIN_LIST, COPYWIN_GFX);
     PrintTopBar();
@@ -2126,6 +2131,7 @@ void CB2_OpenPokedex_SwSh(void)
             sPokedex->spriteAlpha = BLEND_MAX;
             sPokedex->monAlpha = BLEND_MAX;
             BuildDexList();
+            SeekListTo(GetListIndex(sLastNatNum));
             PrintAll();
             CopyWindowToVram(WIN_LIST, COPYWIN_GFX);
             PrintTopBar();
