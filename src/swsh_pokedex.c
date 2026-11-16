@@ -270,6 +270,7 @@ struct SwShPokedex
     u8 bg1Page;
     bool8 entryStale;
     bool8 entryInPlace;
+    bool8 listStale;
     u8 bg1PrintStep;
     u8 spriteAlpha;
     u8 monAlpha;
@@ -1369,7 +1370,12 @@ static void MoveListCursor(s32 delta, bool32 allowWrap)
 
     SeekListTo(index);
 
-    if (sPokedex->listScroll == oldScroll + 1)
+    if (sPokedex->listStale)
+    {
+        PrintAll();
+        sPokedex->listStale = FALSE;
+    }
+    else if (sPokedex->listScroll == oldScroll + 1)
     {
         ScrollWindow(WIN_LIST, LIST_SHIFT_UP, LIST_ROW_HEIGHT, PIXEL_FILL(0));
         PrintRow(LIST_ROWS_SHOWN - 1);
@@ -1794,6 +1800,7 @@ static void SetPage(enum DexPage page)
         sPokedex->monStale = TRUE;
     }
     sPokedex->entryInPlace = FALSE;
+    sPokedex->listStale = FALSE;
     sPokedex->page = page;
     sPokedex->bg1PrintStep = 0;
     PrintPrompt();
@@ -1804,6 +1811,17 @@ static void UpdatePageTransition(bool32 frameFree)
     enum DexPage page = sPokedex->page;
     bool32 wantHabitat = (page == DEX_PAGE_HABITAT);
     bool32 bg1Printed = IsBg1PagePrinted(page);
+
+    if (frameFree && sPokedex->listStale)
+    {
+        PrintBg1PageStep(DEX_PAGE_LIST);
+        frameFree = FALSE;
+        if (IsBg1PagePrinted(DEX_PAGE_LIST))
+        {
+            CopyWindowToVram(WIN_LIST, COPYWIN_GFX);
+            sPokedex->listStale = FALSE;
+        }
+    }
 
     if (frameFree && (sPokedex->bg1Page != page || sPokedex->entryStale) && !bg1Printed)
     {
@@ -1970,13 +1988,12 @@ static void ApplySortRow(u32 row)
     gSaveBlock2Ptr->pokedex.order = sSortRows[row].order;
     BuildDexList();
     SeekListTo(GetListIndex(oldNatNum));
-    PrintAll();
-    CopyWindowToVram(WIN_LIST, COPYWIN_GFX);
+    sPokedex->listStale = TRUE;
     PrintTopBar();
     SlideScrollThumb(SLIDE_FRAMES);
     if (sPokedex->listNatNum[sPokedex->listCursor] != oldNatNum)
     {
-        UpdateMonSprite();
+        sPokedex->monStale = TRUE;
     }
 }
 
