@@ -396,6 +396,7 @@ struct SwShPokedex
     u32 cursorBobAnimId;
     u8 habitatFlags[MAPSEC_COUNT];
     u8 habitatMode;
+    u8 habitatReturnPage;
     struct HabitatMarker habitatMarkers[MAX_SPRITES];
     u8 habitatMarkerCount;
     bool8 habitatMarkersShown;
@@ -1405,7 +1406,7 @@ static s32 GetMonSpriteX(void)
 
 static s32 GetMonSpriteY(void)
 {
-    if (sPokedex->page == DEX_PAGE_HABITAT)
+    if (sPokedex->page == DEX_PAGE_HABITAT && sPokedex->habitatReturnPage == DEX_PAGE_ENTRY)
     {
         return MON_ENTRY_Y;
     }
@@ -2625,21 +2626,28 @@ static void PrintPrompt(void)
     FillWindowPixelBuffer(WIN_PROMPT, PIXEL_FILL(0));
     if (sPokedex->page == DEX_PAGE_LIST)
     {
-        str = COMPOUND_STRING("{A_BUTTON} Details{CLEAR 7}{SELECT_BUTTON} Sort{CLEAR 7}{R_BUTTON} Evaluate{CLEAR 8}{B_BUTTON} Back");
+        if (SWSH_POKEDEX_HABITAT_ACCESS_FROM_LIST)
+        {
+            str = COMPOUND_STRING("{A_BUTTON} Details{CLEAR 6}{SELECT_BUTTON} Sort{CLEAR 6}{START_BUTTON} Habitat{CLEAR 6}{R_BUTTON} Evaluate");
+        }
+        else
+        {
+            str = COMPOUND_STRING("{A_BUTTON} Details{CLEAR 6}{SELECT_BUTTON} Sort{CLEAR 6}{R_BUTTON} Evaluate{CLEAR 7}{B_BUTTON} Back");
+        }
     }
     else if (sPokedex->page == DEX_PAGE_ENTRY)
     {
-        str = COMPOUND_STRING("{A_BUTTON} Motion/Cry{CLEAR 7}{START_BUTTON} Habitat{CLEAR 8}{DPAD_LEFTRIGHT} Forms{CLEAR 8}{B_BUTTON} Back");
+        str = COMPOUND_STRING("{A_BUTTON} Motion/Cry{CLEAR 6}{START_BUTTON} Habitat{CLEAR 7}{DPAD_LEFTRIGHT} Forms{CLEAR 7}{B_BUTTON} Back");
     }
     else if (sPokedex->page == DEX_PAGE_HABITAT)
     {
         if (sPokedex->habitatMode == HABITAT_MODE_ROUTES && HabitatModeHasLocations(HABITAT_MODE_LANDMARKS))
         {
-            str = COMPOUND_STRING("{R_BUTTON} Landmarks{CLEAR 8}{B_BUTTON} Back");
+            str = COMPOUND_STRING("{R_BUTTON} Landmarks{CLEAR 7}{B_BUTTON} Back");
         }
         else if (sPokedex->habitatMode == HABITAT_MODE_LANDMARKS && HabitatModeHasLocations(HABITAT_MODE_ROUTES))
         {
-            str = COMPOUND_STRING("{R_BUTTON} Routes{CLEAR 8}{B_BUTTON} Back");
+            str = COMPOUND_STRING("{R_BUTTON} Routes{CLEAR 7}{B_BUTTON} Back");
         }
         else
         {
@@ -2667,6 +2675,10 @@ static void SetPage(enum DexPage page)
     }
     sPokedex->entryInPlace = FALSE;
     sPokedex->listStale = FALSE;
+    if (page == DEX_PAGE_HABITAT)
+    {
+        sPokedex->habitatReturnPage = sPokedex->page;
+    }
     sPokedex->page = page;
     sPokedex->bg1PrintStep = 0;
     if (page == DEX_PAGE_HABITAT)
@@ -2942,6 +2954,13 @@ static void Task_SwShPokedexInput(u8 taskId)
             BeginNormalPaletteFade(PALETTES_ALL, 0, 0, 16, RGB_BLACK);
             gTasks[taskId].func = Task_ExitSwShPokedex;
         }
+        else if (SWSH_POKEDEX_HABITAT_ACCESS_FROM_LIST && JOY_NEW(START_BUTTON))
+        {
+            if (IsListIndexSeen(sPokedex->listCursor))
+            {
+                SetPage(DEX_PAGE_HABITAT);
+            }
+        }
         else if (JOY_NEW(SELECT_BUTTON) && sPokedex->bg1Page == DEX_PAGE_LIST && sPokedex->bg1Alpha == BLEND_MAX)
         {
             OpenSortMenu();
@@ -2978,7 +2997,7 @@ static void Task_SwShPokedexInput(u8 taskId)
     case DEX_PAGE_HABITAT:
         if (JOY_NEW(B_BUTTON))
         {
-            SetPage(DEX_PAGE_ENTRY);
+            SetPage(sPokedex->habitatReturnPage);
         }
         else if (JOY_NEW(R_BUTTON) && IsHabitatSettled())
         {
