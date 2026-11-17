@@ -159,6 +159,7 @@ STATIC_ASSERT(WIN_SORT_MENU_FRAME_BASE_TILE + WIN_SORT_MENU_FRAME_TILES <= WIN_P
 #define TAG_DEX_HOVER_BAR       55402
 #define TAG_DEX_SCROLL_THUMB    55403
 #define TAG_DEX_TYPE_ICONS      55404
+#define TAG_DEX_HABITAT_MARKER  55405
 
 #define LIST_TOP_Y              (sWindowTemplates[WIN_LIST].tilemapTop * TILE_HEIGHT)
 #define LIST_ROW_CENTER_Y(row)  (LIST_TOP_Y + LIST_ROW_HEIGHT / 2 + LIST_ROW_HEIGHT * (row))
@@ -203,6 +204,15 @@ STATIC_ASSERT(WIN_SORT_MENU_FRAME_BASE_TILE + WIN_SORT_MENU_FRAME_TILES <= WIN_P
 #define TYPE_ICON_PAL_SLOT      13
 #define TYPE_ICON_PAL_COUNT     3
 #define SUBPRIORITY_TYPE_ICON   SUBPRIORITY_MON
+
+#define HABITAT_MARKER_SIZE         16
+#define HABITAT_MARKER_PRIORITY     2
+#define HABITAT_MARKER_BOB_RANGE    2
+#define HABITAT_MARKER_BOB_FRAMES   8
+#define SUBPRIORITY_HABITAT_MARKER  (SUBPRIORITY_MON + 1)
+#define HABITAT_GRID_TILE_X         1
+#define HABITAT_GRID_TILE_Y         2
+#define HABITAT_MAP_TILE_SHIFT_Y    1
 
 #define HABITAT_UNKNOWN_TEXT_Y  4
 
@@ -305,6 +315,17 @@ enum HabitatMode
     HABITAT_MODE_LANDMARKS,
 };
 
+struct HabitatMarker
+{
+    u16 sumX;
+    u16 sumY;
+    u16 cellCount;
+    u8 mapSec;
+    u8 spriteId;
+    u8 anchorX;
+    u8 anchorY;
+};
+
 struct SwShPokedex
 {
     u16 bg0TilemapBuffer[BG_SCREEN_SIZE / 2];
@@ -346,10 +367,15 @@ struct SwShPokedex
     u32 cursorBobAnimId;
     u8 habitatFlags[MAPSEC_COUNT];
     u8 habitatMode;
+    struct HabitatMarker habitatMarkers[MAX_SPRITES];
+    u8 habitatMarkerCount;
+    bool8 habitatMarkersShown;
+    u8 habitatBobTimer;
 };
 
 static void SpriteCB_SlideCursorY(struct Sprite *);
 static void SpriteCB_ScrollThumb(struct Sprite *);
+static void SpriteCB_HabitatMarker(struct Sprite *);
 static bool32 HabitatModeHasLocations(enum HabitatMode mode);
 
 static EWRAM_DATA struct SwShPokedex *sPokedex = NULL;
@@ -367,6 +393,7 @@ static const u32 sHoverBar_Gfx[]                    = INCGFX_U32("graphics/poked
 static const u16 sHoverBar_Pal[]                    = INCGFX_U16("graphics/pokedex/swsh/hover_bar.png", ".gbapal");
 static const u32 sScrollThumb_Gfx[]                 = INCGFX_U32("graphics/pokedex/swsh/scroll_thumb.png", ".4bpp.smol");
 static const u32 sHabitatUnknown_Gfx[]              = INCGFX_U32("graphics/pokedex/swsh/habitat_unknown.png", ".4bpp.smol");
+static const u32 sHabitatMarker_Gfx[]               = INCGFX_U32("graphics/pokedex/swsh/habitat_marker.png", ".4bpp.smol");
 
 static const u8 sTextColors[][3] =
 {
@@ -735,6 +762,31 @@ static const struct SpriteTemplate sSpriteTemplate_TypeIcon =
     .paletteTag = TAG_NONE,
     .oam = &sOamData_TypeIcon,
     .callback = SpriteCallbackDummy,
+};
+
+static const struct OamData sOamData_HabitatMarker =
+{
+    .affineMode = ST_OAM_AFFINE_OFF,
+    .objMode = ST_OAM_OBJ_NORMAL,
+    .bpp = ST_OAM_4BPP,
+    .shape = SPRITE_SHAPE(16x16),
+    .size = SPRITE_SIZE(16x16),
+    .priority = HABITAT_MARKER_PRIORITY,
+};
+
+static const struct CompressedSpriteSheet sSpriteSheet_HabitatMarker =
+{
+    .data = sHabitatMarker_Gfx,
+    .size = (HABITAT_MARKER_SIZE * HABITAT_MARKER_SIZE) / 2,
+    .tag = TAG_DEX_HABITAT_MARKER
+};
+
+static const struct SpriteTemplate sSpriteTemplate_HabitatMarker =
+{
+    .tileTag = TAG_DEX_HABITAT_MARKER,
+    .paletteTag = TAG_DEX_SPRITE_PAL,
+    .oam = &sOamData_HabitatMarker,
+    .callback = SpriteCB_HabitatMarker,
 };
 
 static void VBlankCB_SwShPokedex(void)
@@ -1147,6 +1199,7 @@ static void LoadListSpriteGfx(void)
     LoadCompressedSpriteSheet(&sSpriteSheet_HoverBar);
     LoadCompressedSpriteSheet(&sSpriteSheet_ScrollThumb);
     LoadCompressedSpriteSheet(&sSpriteSheet_TypeIcons);
+    LoadCompressedSpriteSheet(&sSpriteSheet_HabitatMarker);
     LoadPalette(gMoveTypesSwSh_Pal, OBJ_PLTT_ID(TYPE_ICON_PAL_SLOT), TYPE_ICON_PAL_COUNT * PLTT_SIZE_4BPP);
 }
 
@@ -1233,6 +1286,7 @@ static void DestroyListSprites(void)
     FreeSpriteTilesByTag(TAG_DEX_HOVER_BAR);
     FreeSpriteTilesByTag(TAG_DEX_SCROLL_THUMB);
     FreeSpriteTilesByTag(TAG_DEX_TYPE_ICONS);
+    FreeSpriteTilesByTag(TAG_DEX_HABITAT_MARKER);
     FreeSpritePaletteByTag(TAG_SWSH_UI_PAL);
     FreeSpritePaletteByTag(TAG_DEX_SPRITE_PAL);
     ReleaseComfyAnim(sPokedex->cursorAnimId);
@@ -2114,6 +2168,155 @@ static bool32 IsHabitatSettled(void)
     return sPokedex->page == DEX_PAGE_HABITAT && sPokedex->bg1Page == DEX_PAGE_HABITAT && sPokedex->bg1Alpha == BLEND_MAX;
 }
 
+static u32 FindHabitatMarker(u32 mapSec)
+{
+    u32 i;
+
+    for (i = 0; i < sPokedex->habitatMarkerCount; i++)
+    {
+        if (sPokedex->habitatMarkers[i].mapSec == mapSec)
+        {
+            break;
+        }
+    }
+    return i;
+}
+
+static u32 GetHabitatCentroidDistance(const struct HabitatMarker *marker, u32 tileX, u32 tileY)
+{
+    s32 dx = tileX * marker->cellCount - marker->sumX;
+    s32 dy = tileY * marker->cellCount - marker->sumY;
+
+    return dx * dx + dy * dy;
+}
+
+static void SetHabitatMarkerAnchors(void)
+{
+    if (sPokedex->habitatMode == HABITAT_MODE_LANDMARKS)
+    {
+        for (u32 i = 0; i < sPokedex->habitatMarkerCount; i++)
+        {
+            struct HabitatMarker *marker = &sPokedex->habitatMarkers[i];
+            const struct RegionMapLocation *entry = &gRegionMapEntries[marker->mapSec];
+
+            marker->anchorX = (entry->x + HABITAT_GRID_TILE_X) * TILE_WIDTH + entry->width * TILE_WIDTH / 2;
+            marker->anchorY = (entry->y + HABITAT_GRID_TILE_Y + HABITAT_MAP_TILE_SHIFT_Y) * TILE_HEIGHT + entry->height * TILE_HEIGHT / 2;
+        }
+        return;
+    }
+
+    for (u32 y = HABITAT_MAP_TILE_SHIFT_Y; y < DISPLAY_TILE_HEIGHT; y++)
+    {
+        for (u32 x = 0; x < DISPLAY_TILE_WIDTH; x++)
+        {
+            u32 i = FindHabitatMarker(GetRegionMapSecIdAt(x, y - HABITAT_MAP_TILE_SHIFT_Y));
+
+            if (i == sPokedex->habitatMarkerCount)
+            {
+                continue;
+            }
+
+            struct HabitatMarker *marker = &sPokedex->habitatMarkers[i];
+            if (marker->cellCount == 0)
+            {
+                marker->anchorX = x * TILE_WIDTH + TILE_WIDTH / 2;
+                marker->anchorY = y * TILE_HEIGHT + TILE_HEIGHT / 2;
+            }
+            marker->sumX += x;
+            marker->sumY += y;
+            marker->cellCount++;
+        }
+    }
+
+    for (u32 y = HABITAT_MAP_TILE_SHIFT_Y; y < DISPLAY_TILE_HEIGHT; y++)
+    {
+        for (u32 x = 0; x < DISPLAY_TILE_WIDTH; x++)
+        {
+            u32 i = FindHabitatMarker(GetRegionMapSecIdAt(x, y - HABITAT_MAP_TILE_SHIFT_Y));
+
+            if (i == sPokedex->habitatMarkerCount)
+            {
+                continue;
+            }
+
+            struct HabitatMarker *marker = &sPokedex->habitatMarkers[i];
+            if (GetHabitatCentroidDistance(marker, x, y) < GetHabitatCentroidDistance(marker, marker->anchorX / TILE_WIDTH, marker->anchorY / TILE_HEIGHT))
+            {
+                marker->anchorX = x * TILE_WIDTH + TILE_WIDTH / 2;
+                marker->anchorY = y * TILE_HEIGHT + TILE_HEIGHT / 2;
+            }
+        }
+    }
+}
+
+static void CreateHabitatMarkers(void)
+{
+    u32 kind = (sPokedex->habitatMode == HABITAT_MODE_ROUTES) ? HABITAT_FLAG_ROUTE : HABITAT_FLAG_LANDMARK;
+
+    sPokedex->habitatMarkerCount = 0;
+    for (u32 mapSec = 0; mapSec < MAPSEC_NONE && sPokedex->habitatMarkerCount < MAX_SPRITES; mapSec++)
+    {
+        if (sPokedex->habitatFlags[mapSec] & kind)
+        {
+            struct HabitatMarker *marker = &sPokedex->habitatMarkers[sPokedex->habitatMarkerCount++];
+
+            memset(marker, 0, sizeof(*marker));
+            marker->mapSec = mapSec;
+        }
+    }
+
+    SetHabitatMarkerAnchors();
+
+    for (u32 i = 0; i < sPokedex->habitatMarkerCount; i++)
+    {
+        struct HabitatMarker *marker = &sPokedex->habitatMarkers[i];
+
+        marker->spriteId = CreateSprite(&sSpriteTemplate_HabitatMarker, marker->anchorX, marker->anchorY - HABITAT_MARKER_SIZE / 2, SUBPRIORITY_HABITAT_MARKER);
+        if (marker->spriteId == MAX_SPRITES)
+        {
+            sPokedex->habitatMarkerCount = i;
+            break;
+        }
+    }
+
+    sPokedex->habitatBobTimer = 0;
+    sPokedex->habitatMarkersShown = TRUE;
+}
+
+static void DestroyHabitatMarkers(void)
+{
+    for (u32 i = 0; i < sPokedex->habitatMarkerCount; i++)
+    {
+        DestroySprite(&gSprites[sPokedex->habitatMarkers[i].spriteId]);
+    }
+    sPokedex->habitatMarkerCount = 0;
+    sPokedex->habitatMarkersShown = FALSE;
+}
+
+static u32 GetHabitatMarkerBob(void)
+{
+    u32 step = sPokedex->habitatBobTimer / HABITAT_MARKER_BOB_FRAMES;
+
+    return (step <= HABITAT_MARKER_BOB_RANGE) ? step : HABITAT_MARKER_BOB_RANGE * 2 - step;
+}
+
+static void SpriteCB_HabitatMarker(struct Sprite *sprite)
+{
+    sprite->y2 = -GetHabitatMarkerBob();
+}
+
+static void UpdateHabitatMarkers(void)
+{
+    if (IsHabitatSettled() && !sPokedex->habitatMarkersShown)
+    {
+        CreateHabitatMarkers();
+    }
+    if (sPokedex->habitatMarkersShown)
+    {
+        sPokedex->habitatBobTimer = (sPokedex->habitatBobTimer + 1) % (HABITAT_MARKER_BOB_FRAMES * HABITAT_MARKER_BOB_RANGE * 2);
+    }
+}
+
 static void PrintPrompt(void)
 {
     const u8 *str = NULL;
@@ -2154,6 +2357,7 @@ static void PrintPrompt(void)
 
 static void SetPage(enum DexPage page)
 {
+    DestroyHabitatMarkers();
     if (sPokedex->entryInPlace && !IsBg1PagePrinted(DEX_PAGE_ENTRY))
     {
         sPokedex->monStale = TRUE;
@@ -2406,6 +2610,7 @@ static void Task_SwShPokedexInput(u8 taskId)
     }
     UpdateBg3Slide();
     UpdatePageTransition(!monReloaded);
+    UpdateHabitatMarkers();
     if (SWSH_POKEDEX_MON_IDLE_ANIMS)
     {
         RunMonIdleTimer();
@@ -2479,6 +2684,7 @@ static void Task_SwShPokedexInput(u8 taskId)
             if (HabitatModeHasLocations(other))
             {
                 sPokedex->habitatMode = other;
+                DestroyHabitatMarkers();
                 PrintPrompt();
             }
         }
