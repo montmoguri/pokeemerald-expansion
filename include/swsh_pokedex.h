@@ -4,6 +4,7 @@
 #define SWSH_POKEDEX                            TRUE
 
 #define SWSH_POKEDEX_HABITAT_ACCESS_FROM_LIST   TRUE
+#define SWSH_POKEDEX_HABITAT_GLOWS              TRUE
 
 #define SWSH_POKEDEX_MON_SHADOW                 TRUE
 #define SWSH_POKEDEX_MON_IDLE_ANIMS             TRUE
