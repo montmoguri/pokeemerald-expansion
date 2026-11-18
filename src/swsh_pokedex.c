@@ -26,6 +26,7 @@
 #include "task.h"
 #include "text.h"
 #include "text_window.h"
+#include "trig.h"
 #include "wild_encounter.h"
 #include "window.h"
 #include "constants/flags.h"
@@ -164,6 +165,7 @@ STATIC_ASSERT(WIN_SORT_MENU_FRAME_BASE_TILE + WIN_SORT_MENU_FRAME_TILES <= WIN_P
 #define TAG_DEX_TYPE_ICONS      55404
 #define TAG_DEX_HABITAT_MARKER  55405
 #define TAG_DEX_HABITAT_CURSOR  55406
+#define TAG_DEX_HABITAT_DOT     55407
 
 #define LIST_TOP_Y              (sWindowTemplates[WIN_LIST].tilemapTop * TILE_HEIGHT)
 #define LIST_ROW_CENTER_Y(row)  (LIST_TOP_Y + LIST_ROW_HEIGHT / 2 + LIST_ROW_HEIGHT * (row))
@@ -219,6 +221,24 @@ STATIC_ASSERT(WIN_SORT_MENU_FRAME_BASE_TILE + WIN_SORT_MENU_FRAME_TILES <= WIN_P
 #define HABITAT_GRID_HEIGHT         15 // region_map.c MAP_HEIGHT
 #define HABITAT_CELL_CENTER_X(gx)   (((gx) + HABITAT_GRID_TILE_X) * TILE_WIDTH + TILE_WIDTH / 2)
 #define HABITAT_CELL_CENTER_Y(gy)   (((gy) + HABITAT_GRID_TILE_Y) * TILE_HEIGHT + TILE_HEIGHT / 2)
+
+#define HABITAT_GLOW_PAL_NUM        10
+#define HABITAT_GLOW_TILE_COUNT     48
+#define HABITAT_GLOW_BASE_TILE      ((HABITAT_TILEMAP_BASE * BG_SCREEN_SIZE - GFX_CHAR_BASE * BG_CHAR_SIZE) / TILE_SIZE_4BPP - HABITAT_GLOW_TILE_COUNT)
+#define HABITAT_GLOW_CYCLE_FRAMES   96 // vanilla 64
+#define HABITAT_GLOW_PULSE_MASK     0x7F
+#define HABITAT_GLOW_HI_OFFSET      64
+#define HABITAT_GLOW_SINE_SHIFT     4
+
+#define HABITAT_GLOW_FULL       0xFFFF
+#define GLOW_EDGE_R     (1 << 0)
+#define GLOW_EDGE_L     (1 << 1)
+#define GLOW_EDGE_B     (1 << 2)
+#define GLOW_EDGE_T     (1 << 3)
+#define GLOW_CORNER_TL  (1 << 4)
+#define GLOW_CORNER_BL  (1 << 5)
+#define GLOW_CORNER_TR  (1 << 6)
+#define GLOW_CORNER_BR  (1 << 7)
 
 #define HABITAT_CURSOR_SIZE                 16
 #define HABITAT_CURSOR_PRIORITY             0
@@ -400,6 +420,8 @@ struct SwShPokedex
     struct HabitatMarker habitatMarkers[MAX_SPRITES];
     u8 habitatMarkerCount;
     bool8 habitatMarkersShown;
+    bool8 habitatGlowShown;
+    u8 habitatGlowFrame;
     u8 habitatCursorX;
     u8 habitatCursorY;
     s8 habitatCursorDeltaX;
@@ -440,6 +462,12 @@ static const u32 sHabitatMarker_Gfx[]               = INCGFX_U32("graphics/poked
 static const u32 sHabitatCursor_Gfx[]               = INCGFX_U32("graphics/pokedex/swsh/habitat_cursor.png", ".4bpp.smol");
 static const u32 sHabitatPopup_Gfx[]                = INCGFX_U32("graphics/pokedex/swsh/habitat_popup.png", ".4bpp.smol");
 static const u8 sHabitatEncounters_Gfx[]            = INCGFX_U8("graphics/pokedex/swsh/habitat_encounters.png", ".4bpp");
+static const u32 sHabitatGlow_Gfx[]                 = INCGFX_U32("graphics/pokedex/area_glow.png", ".4bpp.smol");
+static const u16 sHabitatGlow_Pal[]                 = INCGFX_U16("graphics/pokedex/area_glow.png", ".gbapal");
+static const u32 sHabitatDot_Gfx[]                  = INCGFX_U32("graphics/pokedex/area_marker.png", ".4bpp.smol");
+static const u16 sHabitatDot_Pal[]                  = INCGFX_U16("graphics/pokedex/area_marker.png", ".gbapal");
+
+#include "data/pokedex_area_glow.h"
 
 static const u8 sTextColors[][3] =
 {
@@ -843,6 +871,37 @@ static const struct SpriteTemplate sSpriteTemplate_HabitatMarker =
     .tileTag = TAG_DEX_HABITAT_MARKER,
     .paletteTag = TAG_DEX_SPRITE_PAL,
     .oam = &sOamData_HabitatMarker,
+    .callback = SpriteCallbackDummy,
+};
+
+static const struct OamData sOamData_HabitatDot =
+{
+    .affineMode = ST_OAM_AFFINE_OFF,
+    .objMode = ST_OAM_OBJ_BLEND,
+    .bpp = ST_OAM_4BPP,
+    .shape = SPRITE_SHAPE(16x16),
+    .size = SPRITE_SIZE(16x16),
+    .priority = HABITAT_MARKER_PRIORITY,
+};
+
+static const struct CompressedSpriteSheet sSpriteSheet_HabitatDot =
+{
+    .data = sHabitatDot_Gfx,
+    .size = (HABITAT_MARKER_SIZE * HABITAT_MARKER_SIZE) / 2,
+    .tag = TAG_DEX_HABITAT_DOT
+};
+
+static const struct SpritePalette sSpritePalette_HabitatDot =
+{
+    .data = sHabitatDot_Pal,
+    .tag = TAG_DEX_HABITAT_DOT,
+};
+
+static const struct SpriteTemplate sSpriteTemplate_HabitatDot =
+{
+    .tileTag = TAG_DEX_HABITAT_DOT,
+    .paletteTag = TAG_DEX_HABITAT_DOT,
+    .oam = &sOamData_HabitatDot,
     .callback = SpriteCallbackDummy,
 };
 
@@ -1281,7 +1340,15 @@ static void LoadListSpriteGfx(void)
     LoadCompressedSpriteSheet(&sSpriteSheet_HoverBar);
     LoadCompressedSpriteSheet(&sSpriteSheet_ScrollThumb);
     LoadCompressedSpriteSheet(&sSpriteSheet_TypeIcons);
-    LoadCompressedSpriteSheet(&sSpriteSheet_HabitatMarker);
+    if (SWSH_POKEDEX_HABITAT_GLOWS)
+    {
+        LoadSpritePalette(&sSpritePalette_HabitatDot);
+        LoadCompressedSpriteSheet(&sSpriteSheet_HabitatDot);
+    }
+    else
+    {
+        LoadCompressedSpriteSheet(&sSpriteSheet_HabitatMarker);
+    }
     LoadCompressedSpriteSheet(&sSpriteSheet_HabitatCursor);
     LoadPalette(gMoveTypesSwSh_Pal, OBJ_PLTT_ID(TYPE_ICON_PAL_SLOT), TYPE_ICON_PAL_COUNT * PLTT_SIZE_4BPP);
 }
@@ -1378,8 +1445,10 @@ static void DestroyListSprites(void)
     FreeSpriteTilesByTag(TAG_DEX_TYPE_ICONS);
     FreeSpriteTilesByTag(TAG_DEX_HABITAT_MARKER);
     FreeSpriteTilesByTag(TAG_DEX_HABITAT_CURSOR);
+    FreeSpriteTilesByTag(TAG_DEX_HABITAT_DOT);
     FreeSpritePaletteByTag(TAG_SWSH_UI_PAL);
     FreeSpritePaletteByTag(TAG_DEX_SPRITE_PAL);
+    FreeSpritePaletteByTag(TAG_DEX_HABITAT_DOT);
     ReleaseComfyAnim(sPokedex->cursorAnimId);
     ReleaseComfyAnim(sPokedex->cursorBobAnimId);
     ReleaseComfyAnim(sPokedex->scrollThumbAnimId);
@@ -1900,7 +1969,7 @@ static void LoadBg3Gfx(bool32 habitat)
 
 static void UpdateBg2Fade(enum DexPage page)
 {
-    ClearGpuRegBits(REG_OFFSET_DISPCNT, DISPCNT_WIN0_ON);
+    ClearGpuRegBits(REG_OFFSET_DISPCNT, DISPCNT_WIN0_ON | DISPCNT_WIN1_ON);
     if (sPokedex->bg2Page != page)
     {
         if (sPokedex->bg2Page != DEX_PAGE_HABITAT && sPokedex->bg2Alpha > 0)
@@ -1949,7 +2018,7 @@ static void UpdateBg3Whiteout(bool32 wantHabitat)
 
 static void UpdateBg1Fade(bool32 show)
 {
-    ClearGpuRegBits(REG_OFFSET_DISPCNT, DISPCNT_WIN0_ON);
+    ClearGpuRegBits(REG_OFFSET_DISPCNT, DISPCNT_WIN0_ON | DISPCNT_WIN1_ON);
     if (show && sPokedex->bg1Alpha < BLEND_MAX)
     {
         if (sPokedex->bg1Alpha == 0)
@@ -2356,6 +2425,125 @@ static void SetHabitatMarkerAnchors(void)
     }
 }
 
+static void BuildHabitatGlowTilemap(void)
+{
+    u16 *tilemap = sPokedex->bg2TilemapBuffer;
+
+    FillBgTilemapBufferRect(2, 0, 0, 0, TILEMAP_TILE_WIDTH, PROMPT_BAR_TILE_Y, 0);
+
+    for (u32 gy = 0; gy < HABITAT_GRID_HEIGHT; gy++)
+    {
+        for (u32 gx = 0; gx < HABITAT_GRID_WIDTH; gx++)
+        {
+            u32 x = gx + HABITAT_GRID_TILE_X;
+            u32 y = gy + HABITAT_GRID_TILE_Y;
+            u32 mapSec = GetRegionMapSecIdAt(x, y);
+
+            if (mapSec < MAPSEC_NONE && (sPokedex->habitatFlags[mapSec] & HABITAT_FLAG_ROUTE))
+            {
+                tilemap[y * TILEMAP_TILE_WIDTH + x] = HABITAT_GLOW_FULL;
+            }
+        }
+    }
+
+    for (u32 y = 0; y < PROMPT_BAR_TILE_Y; y++)
+    {
+        for (u32 x = 0; x < TILEMAP_TILE_WIDTH; x++)
+        {
+            u32 j = y * TILEMAP_TILE_WIDTH + x;
+
+            if (tilemap[j] != HABITAT_GLOW_FULL)
+            {
+                continue;
+            }
+
+            if (x != 0 && tilemap[j - 1] != HABITAT_GLOW_FULL)
+            {
+                tilemap[j - 1] |= GLOW_EDGE_L;
+            }
+            if (x != TILEMAP_TILE_WIDTH - 1 && tilemap[j + 1] != HABITAT_GLOW_FULL)
+            {
+                tilemap[j + 1] |= GLOW_EDGE_R;
+            }
+            if (y != 0 && tilemap[j - TILEMAP_TILE_WIDTH] != HABITAT_GLOW_FULL)
+            {
+                tilemap[j - TILEMAP_TILE_WIDTH] |= GLOW_EDGE_T;
+            }
+            if (y != PROMPT_BAR_TILE_Y - 1 && tilemap[j + TILEMAP_TILE_WIDTH] != HABITAT_GLOW_FULL)
+            {
+                tilemap[j + TILEMAP_TILE_WIDTH] |= GLOW_EDGE_B;
+            }
+
+            if (x != 0 && y != 0 && tilemap[j - TILEMAP_TILE_WIDTH - 1] != HABITAT_GLOW_FULL)
+            {
+                tilemap[j - TILEMAP_TILE_WIDTH - 1] |= GLOW_CORNER_TL;
+            }
+            if (x != TILEMAP_TILE_WIDTH - 1 && y != 0 && tilemap[j - TILEMAP_TILE_WIDTH + 1] != HABITAT_GLOW_FULL)
+            {
+                tilemap[j - TILEMAP_TILE_WIDTH + 1] |= GLOW_CORNER_TR;
+            }
+            if (x != 0 && y != PROMPT_BAR_TILE_Y - 1 && tilemap[j + TILEMAP_TILE_WIDTH - 1] != HABITAT_GLOW_FULL)
+            {
+                tilemap[j + TILEMAP_TILE_WIDTH - 1] |= GLOW_CORNER_BL;
+            }
+            if (x != TILEMAP_TILE_WIDTH - 1 && y != PROMPT_BAR_TILE_Y - 1 && tilemap[j + TILEMAP_TILE_WIDTH + 1] != HABITAT_GLOW_FULL)
+            {
+                tilemap[j + TILEMAP_TILE_WIDTH + 1] |= GLOW_CORNER_BR;
+            }
+        }
+    }
+
+    for (u32 i = 0; i < PROMPT_BAR_TILE_Y * TILEMAP_TILE_WIDTH; i++)
+    {
+        if (tilemap[i] == HABITAT_GLOW_FULL)
+        {
+            tilemap[i] = (HABITAT_GLOW_PAL_NUM << 12) | (HABITAT_GLOW_BASE_TILE + GLOW_TILE_FULL);
+        }
+        else if (tilemap[i] != 0)
+        {
+            tilemap[i] = (HABITAT_GLOW_PAL_NUM << 12) | (HABITAT_GLOW_BASE_TILE + sAreaGlowTilemapMapping[tilemap[i]]);
+        }
+    }
+    ScheduleBgCopyTilemapToVram(2);
+}
+
+static void ShowHabitatGlow(void)
+{
+    if (sPokedex->habitatMode == HABITAT_MODE_ROUTES)
+    {
+        BuildHabitatGlowTilemap();
+    }
+    sPokedex->habitatGlowFrame = 0;
+    SetGpuReg(REG_OFFSET_BLDCNT, BLDCNT_TGT1_BG2 | BLDCNT_EFFECT_BLEND | BLDCNT_TGT2_BG3 | BLDCNT_TGT2_BD);
+    SetGpuReg(REG_OFFSET_BLDALPHA, BLDALPHA_BLEND(0, BLEND_MAX));
+    SetGpuRegBits(REG_OFFSET_DISPCNT, DISPCNT_WIN1_ON);
+    sPokedex->habitatGlowShown = TRUE;
+}
+
+static void UpdateHabitatGlow(void)
+{
+    sPokedex->habitatGlowFrame = (sPokedex->habitatGlowFrame + 1) % HABITAT_GLOW_CYCLE_FRAMES;
+
+    u32 lo = sPokedex->habitatGlowFrame * (HABITAT_GLOW_PULSE_MASK + 1) / HABITAT_GLOW_CYCLE_FRAMES;
+    u32 hi = (lo + HABITAT_GLOW_HI_OFFSET) & HABITAT_GLOW_PULSE_MASK;
+
+    SetGpuReg(REG_OFFSET_BLDCNT, BLDCNT_TGT1_BG2 | BLDCNT_EFFECT_BLEND | BLDCNT_TGT2_BG3 | BLDCNT_TGT2_BD);
+    SetGpuReg(REG_OFFSET_BLDALPHA, BLDALPHA_BLEND(gSineTable[lo] >> HABITAT_GLOW_SINE_SHIFT, gSineTable[hi] >> HABITAT_GLOW_SINE_SHIFT));
+}
+
+static void HideHabitatGlow(void)
+{
+    if (!sPokedex->habitatGlowShown)
+    {
+        return;
+    }
+
+    SetGpuReg(REG_OFFSET_BLDALPHA, BLDALPHA_BLEND(0, BLEND_MAX));
+    FillBgTilemapBufferRect(2, 0, 0, 0, TILEMAP_TILE_WIDTH, PROMPT_BAR_TILE_Y, 0);
+    ScheduleBgCopyTilemapToVram(2);
+    sPokedex->habitatGlowShown = FALSE;
+}
+
 static void CreateHabitatMarkers(void)
 {
     u32 kind = (sPokedex->habitatMode == HABITAT_MODE_ROUTES) ? HABITAT_FLAG_ROUTE : HABITAT_FLAG_LANDMARK;
@@ -2372,13 +2560,25 @@ static void CreateHabitatMarkers(void)
         }
     }
 
+    if (SWSH_POKEDEX_HABITAT_GLOWS && sPokedex->habitatMode == HABITAT_MODE_ROUTES)
+    {
+        for (u32 i = 0; i < sPokedex->habitatMarkerCount; i++)
+        {
+            sPokedex->habitatMarkers[i].spriteId = SPRITE_NONE;
+        }
+        ShowHabitatGlow();
+        sPokedex->habitatMarkersShown = TRUE;
+        return;
+    }
+
     SetHabitatMarkerAnchors();
 
     for (u32 i = 0; i < sPokedex->habitatMarkerCount; i++)
     {
         struct HabitatMarker *marker = &sPokedex->habitatMarkers[i];
 
-        marker->spriteId = CreateSprite(&sSpriteTemplate_HabitatMarker, marker->anchorX, marker->anchorY - HABITAT_MARKER_SIZE / 2, SUBPRIORITY_HABITAT_MARKER);
+        marker->spriteId = CreateSprite(SWSH_POKEDEX_HABITAT_GLOWS ? &sSpriteTemplate_HabitatDot : &sSpriteTemplate_HabitatMarker,
+                                        marker->anchorX, marker->anchorY - HABITAT_MARKER_SIZE / 2, SUBPRIORITY_HABITAT_MARKER);
         if (marker->spriteId == MAX_SPRITES)
         {
             sPokedex->habitatMarkerCount = i;
@@ -2386,14 +2586,22 @@ static void CreateHabitatMarkers(void)
         }
     }
 
+    if (SWSH_POKEDEX_HABITAT_GLOWS)
+    {
+        ShowHabitatGlow();
+    }
     sPokedex->habitatMarkersShown = TRUE;
 }
 
 static void DestroyHabitatMarkers(void)
 {
+    HideHabitatGlow();
     for (u32 i = 0; i < sPokedex->habitatMarkerCount; i++)
     {
-        DestroySprite(&gSprites[sPokedex->habitatMarkers[i].spriteId]);
+        if (sPokedex->habitatMarkers[i].spriteId != SPRITE_NONE)
+        {
+            DestroySprite(&gSprites[sPokedex->habitatMarkers[i].spriteId]);
+        }
     }
     sPokedex->habitatMarkerCount = 0;
     sPokedex->habitatMarkersShown = FALSE;
@@ -2493,6 +2701,11 @@ static void DestroyHabitatCursor(void)
 
 static u32 GetHabitatHoverMapSec(void)
 {
+    if (SWSH_POKEDEX_HABITAT_GLOWS && sPokedex->habitatMode == HABITAT_MODE_ROUTES)
+    {
+        return MAPSEC_NONE;
+    }
+
     u32 tileX = GetHabitatCursorX() / TILE_WIDTH;
     u32 tileY = GetHabitatCursorY() / TILE_HEIGHT;
 
@@ -2776,6 +2989,10 @@ static void UpdatePageTransition(bool32 frameFree)
     {
         UpdateBg1Fade(TRUE);
     }
+    else if (sPokedex->habitatGlowShown)
+    {
+        UpdateHabitatGlow();
+    }
     else
     {
         UpdateBg2Fade(page);
@@ -3054,6 +3271,10 @@ void CB2_OpenPokedex_SwSh(void)
         ResetAllBgsCoordinates();
         ResetTempTileDataBuffers();
         DecompressAndCopyTileDataToVram(3, sSwShPokedex_Gfx, 0, 0, 0);
+        if (SWSH_POKEDEX_HABITAT_GLOWS)
+        {
+            DecompressAndCopyTileDataToVram(2, sHabitatGlow_Gfx, 0, HABITAT_GLOW_BASE_TILE, 0);
+        }
         gMain.state++;
         break;
     case 3:
@@ -3092,12 +3313,18 @@ void CB2_OpenPokedex_SwSh(void)
         break;
     case 5:
         LoadPalette(sSwShPokedex_Pal, BG_PLTT_ID(0), DEX_PAL_BANK_COUNT * PLTT_SIZE_4BPP);
+        if (SWSH_POKEDEX_HABITAT_GLOWS)
+        {
+            LoadPalette(sHabitatGlow_Pal, BG_PLTT_ID(HABITAT_GLOW_PAL_NUM), PLTT_SIZE_4BPP);
+        }
         SetGpuReg(REG_OFFSET_DISPCNT, DISPCNT_OBJ_ON | DISPCNT_OBJ_1D_MAP);
         SetGpuReg(REG_OFFSET_BLDCNT, BLDCNT_TGT1_BG1 | BLDCNT_EFFECT_BLEND | BLDCNT_TGT2_BG2 | BLDCNT_TGT2_BG3 | BLDCNT_TGT2_OBJ | BLDCNT_TGT2_BD);
         SetGpuReg(REG_OFFSET_BLDALPHA, BLDALPHA_BLEND(BLEND_MAX, 0));
         SetGpuReg(REG_OFFSET_WIN0H, WIN_RANGE(0, MON_SHIELD_RIGHT));
         SetGpuReg(REG_OFFSET_WIN0V, WIN_RANGE(0, DISPLAY_HEIGHT));
-        SetGpuReg(REG_OFFSET_WININ, WININ_WIN0_BG_ALL | WININ_WIN0_OBJ);
+        SetGpuReg(REG_OFFSET_WIN1H, WIN_RANGE(0, DISPLAY_WIDTH));
+        SetGpuReg(REG_OFFSET_WIN1V, WIN_RANGE(PROMPT_BAR_TILE_Y * TILE_HEIGHT, DISPLAY_HEIGHT));
+        SetGpuReg(REG_OFFSET_WININ, WININ_WIN0_BG_ALL | WININ_WIN0_OBJ | WININ_WIN1_BG_ALL | WININ_WIN1_OBJ);
         SetGpuReg(REG_OFFSET_WINOUT, WINOUT_WIN01_ALL);
         ShowBg(0);
         ShowBg(1);
