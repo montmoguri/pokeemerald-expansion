@@ -364,6 +364,15 @@ enum HabitatMode
     HABITAT_MODE_LANDMARKS,
 };
 
+enum HabitatStep
+{
+    HABITAT_STEP_IDLE,
+    HABITAT_STEP_WAIT_PAGE,
+    HABITAT_STEP_MARKERS,
+    HABITAT_STEP_CURSOR,
+    HABITAT_STEP_READY,
+};
+
 struct HabitatMarker
 {
     u16 sumX;
@@ -419,7 +428,7 @@ struct SwShPokedex
     u8 habitatReturnPage;
     struct HabitatMarker habitatMarkers[MAX_SPRITES];
     u8 habitatMarkerCount;
-    bool8 habitatMarkersShown;
+    u8 habitatStep;
     bool8 habitatGlowShown;
     u8 habitatGlowFrame;
     u8 habitatCursorX;
@@ -472,6 +481,7 @@ static const u16 sHabitatDot_Pal[]                  = INCGFX_U16("graphics/poked
 
 static const u8 sTextColors[][3] =
 {
+    // use BG pal 1
     [COLORID_LIST_SORT_TYPE]    = {0, 1, 2 },
     [COLORID_LIST_COUNT_NUM]    = {0, 1, 6 },
     [COLORID_LIST_REGION]       = {0, 5, 7 },
@@ -481,8 +491,9 @@ static const u8 sTextColors[][3] =
     [COLORID_LIST_HOVER_NAME]   = {0, 1, 2 },
     [COLORID_ENTRY_MAIN]        = {0, 5, 8 },
     [COLORID_ENTRY_LABEL]       = {0, 5, 3 },
-    [COLORID_HABITAT_UNKNOWN]   = {0, 1, 4 }, // use BG pal 0
-    [COLORID_HABITAT_LOCATION]  = {0, 1, 7 }, // use BG pal 0
+    // use BG pal 0
+    [COLORID_HABITAT_UNKNOWN]   = {0, 1, 4 },
+    [COLORID_HABITAT_LOCATION]  = {0, 1, 7 },
 };
 
 struct SortRow
@@ -2339,11 +2350,6 @@ static bool32 HabitatModeHasLocations(enum HabitatMode mode)
     return FALSE;
 }
 
-static bool32 IsHabitatSettled(void)
-{
-    return sPokedex->page == DEX_PAGE_HABITAT && sPokedex->bg1Page == DEX_PAGE_HABITAT && sPokedex->bg1Alpha == BLEND_MAX;
-}
-
 static u32 FindHabitatMarker(u32 mapSec)
 {
     u32 i;
@@ -2567,7 +2573,6 @@ static void CreateHabitatMarkers(void)
             sPokedex->habitatMarkers[i].spriteId = SPRITE_NONE;
         }
         ShowHabitatGlow();
-        sPokedex->habitatMarkersShown = TRUE;
         return;
     }
 
@@ -2590,7 +2595,6 @@ static void CreateHabitatMarkers(void)
     {
         ShowHabitatGlow();
     }
-    sPokedex->habitatMarkersShown = TRUE;
 }
 
 static void DestroyHabitatMarkers(void)
@@ -2604,7 +2608,6 @@ static void DestroyHabitatMarkers(void)
         }
     }
     sPokedex->habitatMarkerCount = 0;
-    sPokedex->habitatMarkersShown = FALSE;
 }
 
 static s32 GetHabitatCursorX(void)
@@ -2771,7 +2774,9 @@ static void DrawHabitatPopup(u32 mapSec)
 
 static void PrintHabitatPopup(u32 mapSec)
 {
-    sPokedex->popupRight = IsHabitatPopupCovering(mapSec, FALSE);
+    bool32 leftCovered = IsHabitatPopupCovering(mapSec, FALSE);
+
+    sPokedex->popupRight = leftCovered;
     ChangeBgX(1, sPokedex->popupRight ? -(HABITAT_POPUP_RIGHT_X << 8) : 0, BG_COORD_SET);
     ChangeBgY(1, HABITAT_POPUP_HIDDEN_Y << 8, BG_COORD_SET);
     DrawHabitatPopup(mapSec);
@@ -2850,16 +2855,29 @@ static void UpdateHabitatPopup(void)
     ChangeBgY(1, ReadComfyAnimValueSmooth(anim) << 8, BG_COORD_SET);
 }
 
-static void UpdateHabitatMarkers(void)
+static void UpdateHabitat(void)
 {
-    if (IsHabitatSettled() && !sPokedex->habitatMarkersShown)
+    switch (sPokedex->habitatStep)
     {
+    case HABITAT_STEP_WAIT_PAGE:
+        if (sPokedex->bg1Page == DEX_PAGE_HABITAT && sPokedex->bg1Alpha == BLEND_MAX)
+        {
+            sPokedex->habitatStep++;
+        }
+        break;
+    case HABITAT_STEP_MARKERS:
         CreateHabitatMarkers();
+        sPokedex->habitatStep++;
+        break;
+    case HABITAT_STEP_CURSOR:
+        if (sPokedex->habitatMarkerCount != 0 && !sPokedex->habitatCursorShown)
+        {
+            CreateHabitatCursor();
+        }
+        sPokedex->habitatStep++;
+        break;
     }
-    if (sPokedex->habitatMarkerCount != 0 && !sPokedex->habitatCursorShown)
-    {
-        CreateHabitatCursor();
-    }
+
     if (sPokedex->habitatCursorShown)
     {
         sPokedex->habitatCursorBobTimer = (sPokedex->habitatCursorBobTimer + 1) % (HABITAT_CURSOR_BOB_FRAMES * HABITAT_CURSOR_BOB_RANGE * 2);
@@ -2867,8 +2885,11 @@ static void UpdateHabitatMarkers(void)
         {
             sPokedex->habitatCursorMoveFrames--;
         }
-        sPokedex->hoverMapSec = GetHabitatHoverMapSec();
-        UpdateHabitatPopup();
+        if (sPokedex->habitatStep == HABITAT_STEP_READY)
+        {
+            sPokedex->hoverMapSec = GetHabitatHoverMapSec();
+            UpdateHabitatPopup();
+        }
     }
 }
 
@@ -2934,10 +2955,12 @@ static void SetPage(enum DexPage page)
     }
     sPokedex->page = page;
     sPokedex->bg1PrintStep = 0;
+    sPokedex->habitatStep = HABITAT_STEP_IDLE;
     if (page == DEX_PAGE_HABITAT)
     {
         BuildHabitatData(NationalPokedexNumToSpecies(sPokedex->listNatNum[sPokedex->listCursor]));
         sPokedex->habitatMode = HabitatModeHasLocations(HABITAT_MODE_ROUTES) ? HABITAT_MODE_ROUTES : HABITAT_MODE_LANDMARKS;
+        sPokedex->habitatStep = HABITAT_STEP_WAIT_PAGE;
     }
     PrintPrompt();
 }
@@ -3182,7 +3205,7 @@ static void Task_SwShPokedexInput(u8 taskId)
     }
     UpdateBg3Slide();
     UpdatePageTransition(!monReloaded);
-    UpdateHabitatMarkers();
+    UpdateHabitat();
     if (SWSH_POKEDEX_MON_IDLE_ANIMS)
     {
         RunMonIdleTimer();
@@ -3256,7 +3279,7 @@ static void Task_SwShPokedexInput(u8 taskId)
         {
             SetPage(sPokedex->habitatReturnPage);
         }
-        else if (JOY_NEW(R_BUTTON) && IsHabitatSettled())
+        else if (JOY_NEW(R_BUTTON) && sPokedex->habitatStep == HABITAT_STEP_READY)
         {
             enum HabitatMode other = (sPokedex->habitatMode == HABITAT_MODE_ROUTES) ? HABITAT_MODE_LANDMARKS : HABITAT_MODE_ROUTES;
 
@@ -3265,6 +3288,7 @@ static void Task_SwShPokedexInput(u8 taskId)
                 sPokedex->habitatMode = other;
                 DestroyHabitatMarkers();
                 PrintPrompt();
+                sPokedex->habitatStep = HABITAT_STEP_MARKERS;
             }
         }
         else if (sPokedex->habitatCursorShown)
