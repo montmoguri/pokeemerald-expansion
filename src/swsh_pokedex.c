@@ -256,10 +256,12 @@ STATIC_ASSERT(WIN_SORT_MENU_FRAME_BASE_TILE + WIN_SORT_MENU_FRAME_TILES <= WIN_P
 #define HABITAT_POPUP_NAME_Y            TILE_HEIGHT
 #define HABITAT_POPUP_NAME_WIDTH        (12 * TILE_WIDTH)
 
-#define HABITAT_ENCOUNTER_ICON_SIZE     16
-#define HABITAT_ENCOUNTER_ICON_X(i)     (10 + 19 * (i))
-#define HABITAT_ENCOUNTER_ICON_Y        24
-#define HABITAT_ENCOUNTER_ICONS_WIDTH   (HABITAT_ENCOUNTER_ICON_SIZE * HABITAT_ENCOUNTER_COUNT)
+#define HABITAT_ICON_SIZE                   16
+#define HABITAT_ICON_GAP                    3
+#define HABITAT_ICON_PITCH                  (HABITAT_ICON_SIZE + HABITAT_ICON_GAP)
+#define HABITAT_ICON_X(i, n)                ((WIN_HABITAT_POPUP_WIDTH * TILE_WIDTH + HABITAT_ICON_GAP - HABITAT_ICON_PITCH * (n)) / 2 + HABITAT_ICON_PITCH * (i))
+#define HABITAT_ICON_Y                      24
+#define HABITAT_ENCOUNTER_TYPE_ICONS_WIDTH  (HABITAT_ICON_SIZE * HABITAT_ENCOUNTER_TYPE_COUNT)
 
 #define HABITAT_UNKNOWN_TEXT_Y  4
 
@@ -340,28 +342,28 @@ enum DexTextColor
     COLORID_MENU_TEXT = COLORID_ENTRY_MAIN,
 };
 
-enum HabitatEncounter
+enum HabitatEncounterType
 {
-    HABITAT_ENCOUNTER_WALK,
-    HABITAT_ENCOUNTER_SURF,
-    HABITAT_ENCOUNTER_FISH,
-    HABITAT_ENCOUNTER_DIVE,
-    HABITAT_ENCOUNTER_ROCK_SMASH,
-    HABITAT_ENCOUNTER_COUNT,
+    HABITAT_ENCOUNTER_TYPE_WALK,
+    HABITAT_ENCOUNTER_TYPE_SURF,
+    HABITAT_ENCOUNTER_TYPE_FISH,
+    HABITAT_ENCOUNTER_TYPE_DIVE,
+    HABITAT_ENCOUNTER_TYPE_ROCK_SMASH,
+    HABITAT_ENCOUNTER_TYPE_COUNT,
 };
 
-#define HABITAT_FLAG_WALK           (1 << HABITAT_ENCOUNTER_WALK)
-#define HABITAT_FLAG_SURF           (1 << HABITAT_ENCOUNTER_SURF)
-#define HABITAT_FLAG_FISH           (1 << HABITAT_ENCOUNTER_FISH)
-#define HABITAT_FLAG_DIVE           (1 << HABITAT_ENCOUNTER_DIVE)
-#define HABITAT_FLAG_ROCK_SMASH     (1 << HABITAT_ENCOUNTER_ROCK_SMASH)
-#define HABITAT_FLAG_ROUTE          (1 << HABITAT_ENCOUNTER_COUNT)
-#define HABITAT_FLAG_LANDMARK       (1 << (HABITAT_ENCOUNTER_COUNT + 1))
+#define HABITAT_FLAG_WALK           (1 << HABITAT_ENCOUNTER_TYPE_WALK)
+#define HABITAT_FLAG_SURF           (1 << HABITAT_ENCOUNTER_TYPE_SURF)
+#define HABITAT_FLAG_FISH           (1 << HABITAT_ENCOUNTER_TYPE_FISH)
+#define HABITAT_FLAG_DIVE           (1 << HABITAT_ENCOUNTER_TYPE_DIVE)
+#define HABITAT_FLAG_ROCK_SMASH     (1 << HABITAT_ENCOUNTER_TYPE_ROCK_SMASH)
+#define HABITAT_FLAG_ROUTE          (1 << HABITAT_ENCOUNTER_TYPE_COUNT)
+#define HABITAT_FLAG_LANDMARK       (1 << (HABITAT_ENCOUNTER_TYPE_COUNT + 1))
 
-enum HabitatMode
+enum HabitatView
 {
-    HABITAT_MODE_ROUTES,
-    HABITAT_MODE_LANDMARKS,
+    HABITAT_VIEW_ROUTES,
+    HABITAT_VIEW_LANDMARKS,
 };
 
 enum HabitatStep
@@ -424,7 +426,7 @@ struct SwShPokedex
     u8 scrollThumbAnimId;
     u32 cursorBobAnimId;
     u8 habitatFlags[MAPSEC_COUNT];
-    u8 habitatMode;
+    u8 habitatView;
     u8 habitatReturnPage;
     struct HabitatMarker habitatMarkers[MAX_SPRITES];
     u8 habitatMarkerCount;
@@ -451,7 +453,7 @@ struct SwShPokedex
 static void SpriteCB_SlideCursorY(struct Sprite *);
 static void SpriteCB_ScrollThumb(struct Sprite *);
 static void SpriteCB_HabitatCursor(struct Sprite *);
-static bool32 HabitatModeHasLocations(enum HabitatMode mode);
+static bool32 HabitatViewHasLocations(enum HabitatView view);
 
 static EWRAM_DATA struct SwShPokedex *sPokedex = NULL;
 static EWRAM_DATA u16 sLastNatNum = 0;
@@ -1887,7 +1889,7 @@ static void PrintHabitatUnknown(void)
     const u8 *str = COMPOUND_STRING("Habitat Unknown");
 
     FillWindowPixelBuffer(WIN_HABITAT_POPUP, PIXEL_FILL(0));
-    if (HabitatModeHasLocations(HABITAT_MODE_ROUTES) || HabitatModeHasLocations(HABITAT_MODE_LANDMARKS))
+    if (HabitatViewHasLocations(HABITAT_VIEW_ROUTES) || HabitatViewHasLocations(HABITAT_VIEW_LANDMARKS))
     {
         FillWindowPixelBuffer(WIN_HABITAT_UNKNOWN, PIXEL_FILL(0));
         return;
@@ -2133,7 +2135,7 @@ static bool32 HabitatTableHasSpecies(const struct WildPokemonInfo *info, enum Sp
     return FALSE;
 }
 
-static void SetHabitatLocation(u32 mapGroup, u32 mapNum, u32 methods)
+static void SetHabitatLocation(u32 mapGroup, u32 mapNum, u32 types)
 {
     const struct MapHeader *header = Overworld_GetMapHeaderByGroupAndId(mapGroup, mapNum);
     u32 mapSec = header->regionMapSectionId;
@@ -2141,12 +2143,12 @@ static void SetHabitatLocation(u32 mapGroup, u32 mapNum, u32 methods)
     if (header->mapType == MAP_TYPE_UNDERWATER)
     {
         mapSec = CorrectSpecialMapSecId(mapSec);
-        if (methods & HABITAT_FLAG_SURF)
+        if (types & HABITAT_FLAG_SURF)
         {
-            methods = (methods & ~HABITAT_FLAG_SURF) | HABITAT_FLAG_DIVE;
+            types = (types & ~HABITAT_FLAG_SURF) | HABITAT_FLAG_DIVE;
         }
     }
-    sPokedex->habitatFlags[mapSec] |= methods;
+    sPokedex->habitatFlags[mapSec] |= types;
 }
 
 static bool32 IsHabitatLandmarkOverride(u32 mapSec)
@@ -2221,29 +2223,29 @@ static const struct WildPokemonInfo *GetHabitatTable(const struct WildPokemonInf
     return info;
 }
 
-static u32 GetHabitatMethods(u32 headerId, enum Species species, enum TimeOfDay timeOfDay)
+static u32 GetHabitatEncounterTypes(u32 headerId, enum Species species, enum TimeOfDay timeOfDay)
 {
-    const struct WildEncounterTypes *types = &gWildMonHeaders[headerId].encounterTypes[timeOfDay];
+    const struct WildEncounterTypes *tables = &gWildMonHeaders[headerId].encounterTypes[timeOfDay];
     const struct WildEncounterTypes *fallback = &gWildMonHeaders[headerId].encounterTypes[OW_TIME_OF_DAY_FALLBACK];
-    u32 methods = 0;
+    u32 types = 0;
 
-    if (HabitatTableHasSpecies(GetHabitatTable(types->landMonsInfo, fallback->landMonsInfo), species, NUM_LAND_MONS_ENCOUNTER_SLOTS))
+    if (HabitatTableHasSpecies(GetHabitatTable(tables->landMonsInfo, fallback->landMonsInfo), species, NUM_LAND_MONS_ENCOUNTER_SLOTS))
     {
-        methods |= HABITAT_FLAG_WALK;
+        types |= HABITAT_FLAG_WALK;
     }
-    if (HabitatTableHasSpecies(GetHabitatTable(types->waterMonsInfo, fallback->waterMonsInfo), species, NUM_WATER_MONS_ENCOUNTER_SLOTS))
+    if (HabitatTableHasSpecies(GetHabitatTable(tables->waterMonsInfo, fallback->waterMonsInfo), species, NUM_WATER_MONS_ENCOUNTER_SLOTS))
     {
-        methods |= HABITAT_FLAG_SURF;
+        types |= HABITAT_FLAG_SURF;
     }
-    if (HabitatTableHasSpecies(GetHabitatTable(types->fishingMonsInfo, fallback->fishingMonsInfo), species, NUM_FISHING_MONS_ENCOUNTER_SLOTS))
+    if (HabitatTableHasSpecies(GetHabitatTable(tables->fishingMonsInfo, fallback->fishingMonsInfo), species, NUM_FISHING_MONS_ENCOUNTER_SLOTS))
     {
-        methods |= HABITAT_FLAG_FISH;
+        types |= HABITAT_FLAG_FISH;
     }
-    if (HabitatTableHasSpecies(GetHabitatTable(types->rockSmashMonsInfo, fallback->rockSmashMonsInfo), species, NUM_ROCK_SMASH_MONS_ENCOUNTER_SLOTS))
+    if (HabitatTableHasSpecies(GetHabitatTable(tables->rockSmashMonsInfo, fallback->rockSmashMonsInfo), species, NUM_ROCK_SMASH_MONS_ENCOUNTER_SLOTS))
     {
-        methods |= HABITAT_FLAG_ROCK_SMASH;
+        types |= HABITAT_FLAG_ROCK_SMASH;
     }
-    return methods;
+    return types;
 }
 
 static void BuildHabitatData(enum Species species)
@@ -2293,10 +2295,10 @@ static void BuildHabitatData(enum Species species)
             }
         }
 
-        u32 methods = GetHabitatMethods(i, species, timeOfDay);
-        if (methods != 0)
+        u32 types = GetHabitatEncounterTypes(i, species, timeOfDay);
+        if (types != 0)
         {
-            SetHabitatLocation(gWildMonHeaders[i].mapGroup, gWildMonHeaders[i].mapNum, methods);
+            SetHabitatLocation(gWildMonHeaders[i].mapGroup, gWildMonHeaders[i].mapNum, types);
         }
     }
 
@@ -2315,19 +2317,19 @@ static void BuildHabitatData(enum Species species)
         {
             if (gWildMonHeaders[j].mapGroup == mapGroup && gWildMonHeaders[j].mapNum == mapNum)
             {
-                const struct WildEncounterTypes *types = &gWildMonHeaders[j].encounterTypes[timeOfDay];
+                const struct WildEncounterTypes *tables = &gWildMonHeaders[j].encounterTypes[timeOfDay];
                 const struct WildEncounterTypes *fallback = &gWildMonHeaders[j].encounterTypes[OW_TIME_OF_DAY_FALLBACK];
-                u32 methods = 0;
+                u32 types = 0;
 
-                if (GetHabitatTable(types->landMonsInfo, fallback->landMonsInfo) != NULL)
+                if (GetHabitatTable(tables->landMonsInfo, fallback->landMonsInfo) != NULL)
                 {
-                    methods |= HABITAT_FLAG_WALK;
+                    types |= HABITAT_FLAG_WALK;
                 }
-                if (GetHabitatTable(types->waterMonsInfo, fallback->waterMonsInfo) != NULL)
+                if (GetHabitatTable(tables->waterMonsInfo, fallback->waterMonsInfo) != NULL)
                 {
-                    methods |= HABITAT_FLAG_SURF;
+                    types |= HABITAT_FLAG_SURF;
                 }
-                SetHabitatLocation(mapGroup, mapNum, methods);
+                SetHabitatLocation(mapGroup, mapNum, types);
                 break;
             }
         }
@@ -2336,9 +2338,9 @@ static void BuildHabitatData(enum Species species)
     ClassifyHabitatLocations();
 }
 
-static bool32 HabitatModeHasLocations(enum HabitatMode mode)
+static bool32 HabitatViewHasLocations(enum HabitatView view)
 {
-    u32 kind = (mode == HABITAT_MODE_ROUTES) ? HABITAT_FLAG_ROUTE : HABITAT_FLAG_LANDMARK;
+    u32 kind = (view == HABITAT_VIEW_ROUTES) ? HABITAT_FLAG_ROUTE : HABITAT_FLAG_LANDMARK;
 
     for (u32 i = 0; i < ARRAY_COUNT(sPokedex->habitatFlags); i++)
     {
@@ -2374,7 +2376,7 @@ static u32 GetHabitatCentroidDistance(const struct HabitatMarker *marker, u32 ti
 
 static void SetHabitatMarkerAnchors(void)
 {
-    if (sPokedex->habitatMode == HABITAT_MODE_LANDMARKS)
+    if (sPokedex->habitatView == HABITAT_VIEW_LANDMARKS)
     {
         for (u32 i = 0; i < sPokedex->habitatMarkerCount; i++)
         {
@@ -2515,7 +2517,7 @@ static void BuildHabitatGlowTilemap(void)
 
 static void ShowHabitatGlow(void)
 {
-    if (sPokedex->habitatMode == HABITAT_MODE_ROUTES)
+    if (sPokedex->habitatView == HABITAT_VIEW_ROUTES)
     {
         BuildHabitatGlowTilemap();
     }
@@ -2552,7 +2554,7 @@ static void HideHabitatGlow(void)
 
 static void CreateHabitatMarkers(void)
 {
-    u32 kind = (sPokedex->habitatMode == HABITAT_MODE_ROUTES) ? HABITAT_FLAG_ROUTE : HABITAT_FLAG_LANDMARK;
+    u32 kind = (sPokedex->habitatView == HABITAT_VIEW_ROUTES) ? HABITAT_FLAG_ROUTE : HABITAT_FLAG_LANDMARK;
 
     sPokedex->habitatMarkerCount = 0;
     for (u32 mapSec = 0; mapSec < MAPSEC_NONE && sPokedex->habitatMarkerCount < MAX_SPRITES; mapSec++)
@@ -2566,7 +2568,7 @@ static void CreateHabitatMarkers(void)
         }
     }
 
-    if (SWSH_POKEDEX_HABITAT_GLOWS && sPokedex->habitatMode == HABITAT_MODE_ROUTES)
+    if (SWSH_POKEDEX_HABITAT_GLOWS && sPokedex->habitatView == HABITAT_VIEW_ROUTES)
     {
         for (u32 i = 0; i < sPokedex->habitatMarkerCount; i++)
         {
@@ -2704,7 +2706,7 @@ static void DestroyHabitatCursor(void)
 
 static u32 GetHabitatHoverMapSec(void)
 {
-    if (SWSH_POKEDEX_HABITAT_GLOWS && sPokedex->habitatMode == HABITAT_MODE_ROUTES)
+    if (SWSH_POKEDEX_HABITAT_GLOWS && sPokedex->habitatView == HABITAT_VIEW_ROUTES)
     {
         u32 mapSec = GetRegionMapSecIdAt(GetHabitatCursorX() / TILE_WIDTH, GetHabitatCursorY() / TILE_HEIGHT);
 
@@ -2755,13 +2757,32 @@ static bool32 IsHabitatPopupCovering(u32 mapSec, bool32 right)
 
 static void DrawHabitatPopup(u32 mapSec)
 {
-    CopyToWindowPixelBuffer(WIN_HABITAT_POPUP, sHabitatPopup_Gfx, 0, 0);
-    for (u32 i = 0; i < HABITAT_ENCOUNTER_COUNT; i++)
-    {
-        u32 srcY = (sPokedex->habitatFlags[mapSec] & (1 << i)) ? 0 : HABITAT_ENCOUNTER_ICON_SIZE;
+    u32 count = HABITAT_ENCOUNTER_TYPE_COUNT;
 
-        BlitBitmapRectToWindow(WIN_HABITAT_POPUP, sHabitatEncounters_Gfx, i * HABITAT_ENCOUNTER_ICON_SIZE, srcY, HABITAT_ENCOUNTER_ICONS_WIDTH, HABITAT_ENCOUNTER_ICON_SIZE * 2,
-                               HABITAT_ENCOUNTER_ICON_X(i), HABITAT_ENCOUNTER_ICON_Y, HABITAT_ENCOUNTER_ICON_SIZE, HABITAT_ENCOUNTER_ICON_SIZE);
+    if (SWSH_POKEDEX_ENCOUNTER_TYPE_ACTIVE_ONLY)
+    {
+        count = 0;
+        for (u32 i = 0; i < HABITAT_ENCOUNTER_TYPE_COUNT; i++)
+        {
+            if (sPokedex->habitatFlags[mapSec] & (1 << i))
+            {
+                count++;
+            }
+        }
+    }
+
+    CopyToWindowPixelBuffer(WIN_HABITAT_POPUP, sHabitatPopup_Gfx, 0, 0);
+    for (u32 i = 0, slot = 0; i < HABITAT_ENCOUNTER_TYPE_COUNT; i++)
+    {
+        bool32 active = (sPokedex->habitatFlags[mapSec] & (1 << i)) != 0;
+
+        if (SWSH_POKEDEX_ENCOUNTER_TYPE_ACTIVE_ONLY && !active)
+        {
+            continue;
+        }
+        BlitBitmapRectToWindow(WIN_HABITAT_POPUP, sHabitatEncounters_Gfx, i * HABITAT_ICON_SIZE, active ? 0 : HABITAT_ICON_SIZE, HABITAT_ENCOUNTER_TYPE_ICONS_WIDTH, HABITAT_ICON_SIZE * 2,
+                               HABITAT_ICON_X(slot, count), HABITAT_ICON_Y, HABITAT_ICON_SIZE, HABITAT_ICON_SIZE);
+        slot++;
     }
     GetMapName(gStringVar1, mapSec, 0);
     PrintDexText(WIN_HABITAT_POPUP, FONT_SHORT_NARROW,
@@ -2915,11 +2936,11 @@ static void PrintPrompt(void)
     }
     else if (sPokedex->page == DEX_PAGE_HABITAT)
     {
-        if (sPokedex->habitatMode == HABITAT_MODE_ROUTES && HabitatModeHasLocations(HABITAT_MODE_LANDMARKS))
+        if (sPokedex->habitatView == HABITAT_VIEW_ROUTES && HabitatViewHasLocations(HABITAT_VIEW_LANDMARKS))
         {
             str = COMPOUND_STRING("{R_BUTTON} Landmarks{CLEAR 7}{B_BUTTON} Back");
         }
-        else if (sPokedex->habitatMode == HABITAT_MODE_LANDMARKS && HabitatModeHasLocations(HABITAT_MODE_ROUTES))
+        else if (sPokedex->habitatView == HABITAT_VIEW_LANDMARKS && HabitatViewHasLocations(HABITAT_VIEW_ROUTES))
         {
             str = COMPOUND_STRING("{R_BUTTON} Routes{CLEAR 7}{B_BUTTON} Back");
         }
@@ -2959,7 +2980,7 @@ static void SetPage(enum DexPage page)
     if (page == DEX_PAGE_HABITAT)
     {
         BuildHabitatData(NationalPokedexNumToSpecies(sPokedex->listNatNum[sPokedex->listCursor]));
-        sPokedex->habitatMode = HabitatModeHasLocations(HABITAT_MODE_ROUTES) ? HABITAT_MODE_ROUTES : HABITAT_MODE_LANDMARKS;
+        sPokedex->habitatView = HabitatViewHasLocations(HABITAT_VIEW_ROUTES) ? HABITAT_VIEW_ROUTES : HABITAT_VIEW_LANDMARKS;
         sPokedex->habitatStep = HABITAT_STEP_WAIT_PAGE;
     }
     PrintPrompt();
@@ -3281,11 +3302,11 @@ static void Task_SwShPokedexInput(u8 taskId)
         }
         else if (JOY_NEW(R_BUTTON) && sPokedex->habitatStep == HABITAT_STEP_READY)
         {
-            enum HabitatMode other = (sPokedex->habitatMode == HABITAT_MODE_ROUTES) ? HABITAT_MODE_LANDMARKS : HABITAT_MODE_ROUTES;
+            enum HabitatView other = (sPokedex->habitatView == HABITAT_VIEW_ROUTES) ? HABITAT_VIEW_LANDMARKS : HABITAT_VIEW_ROUTES;
 
-            if (HabitatModeHasLocations(other))
+            if (HabitatViewHasLocations(other))
             {
-                sPokedex->habitatMode = other;
+                sPokedex->habitatView = other;
                 DestroyHabitatMarkers();
                 PrintPrompt();
                 sPokedex->habitatStep = HABITAT_STEP_MARKERS;
