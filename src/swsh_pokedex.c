@@ -58,7 +58,8 @@
 #define PROMPT_BAR_TILE_Y       (DISPLAY_TILE_HEIGHT - PROMPT_BAR_TILE_HEIGHT)
 
 #define DEX_TEXT_PAL_NUM        1
-#define DEX_PAL_BANK_COUNT      2
+#define HABITAT_POPUP_PAL_NUM   2
+#define DEX_PAL_BANK_COUNT      3
 #define LIST_TOP_BAR_TEXT_Y     4
 #define PROMPT_TEXT_Y           0
 #define DEX_COUNT_DIGITS        4
@@ -472,8 +473,8 @@ static const u32 sScrollThumb_Gfx[]                 = INCGFX_U32("graphics/poked
 static const u32 sHabitatUnknown_Gfx[]              = INCGFX_U32("graphics/pokedex/swsh/habitat_unknown.png", ".4bpp.smol");
 static const u32 sHabitatMarker_Gfx[]               = INCGFX_U32("graphics/pokedex/swsh/habitat_marker.png", ".4bpp.smol");
 static const u32 sHabitatCursor_Gfx[]               = INCGFX_U32("graphics/pokedex/swsh/habitat_cursor.png", ".4bpp.smol");
-static const u32 sHabitatPopup_Gfx[]                = INCGFX_U32("graphics/pokedex/swsh/habitat_popup.png", ".4bpp.smol");
-static const u8 sHabitatEncounters_Gfx[]            = INCGFX_U8("graphics/pokedex/swsh/habitat_encounters.png", ".4bpp");
+static const u32 sEncounterPopup_Gfx[]              = INCGFX_U32("graphics/pokedex/swsh/encounter_popup.png", ".4bpp.smol");
+static const u8 sEncounterTypes_Gfx[]               = INCGFX_U8("graphics/pokedex/swsh/encounter_types.png", ".4bpp");
 static const u32 sHabitatGlow_Gfx[]                 = INCGFX_U32("graphics/pokedex/area_glow.png", ".4bpp.smol");
 static const u16 sHabitatGlow_Pal[]                 = INCGFX_U16("graphics/pokedex/area_glow.png", ".gbapal");
 static const u32 sHabitatDot_Gfx[]                  = INCGFX_U32("graphics/pokedex/area_marker.png", ".4bpp.smol");
@@ -495,7 +496,8 @@ static const u8 sTextColors[][3] =
     [COLORID_ENTRY_LABEL]       = {0, 5, 3 },
     // use BG pal 0
     [COLORID_HABITAT_UNKNOWN]   = {0, 1, 4 },
-    [COLORID_HABITAT_LOCATION]  = {0, 1, 7 },
+    // use BG pal 2
+    [COLORID_HABITAT_LOCATION]  = {0, 1, 4 },
 };
 
 struct SortRow
@@ -671,7 +673,7 @@ static const struct WindowTemplate sWindowTemplates[] =
         .tilemapTop = 0,
         .width = WIN_HABITAT_POPUP_WIDTH,
         .height = WIN_HABITAT_POPUP_HEIGHT,
-        .paletteNum = 0,
+        .paletteNum = HABITAT_POPUP_PAL_NUM,
         .baseBlock = WIN_HABITAT_POPUP_BASE_BLOCK,
     },
     [WIN_PROMPT] =
@@ -2771,7 +2773,7 @@ static void DrawHabitatPopup(u32 mapSec)
         }
     }
 
-    CopyToWindowPixelBuffer(WIN_HABITAT_POPUP, sHabitatPopup_Gfx, 0, 0);
+    CopyToWindowPixelBuffer(WIN_HABITAT_POPUP, sEncounterPopup_Gfx, 0, 0);
     for (u32 i = 0, slot = 0; i < HABITAT_ENCOUNTER_TYPE_COUNT; i++)
     {
         bool32 active = (sPokedex->habitatFlags[mapSec] & (1 << i)) != 0;
@@ -2780,7 +2782,7 @@ static void DrawHabitatPopup(u32 mapSec)
         {
             continue;
         }
-        BlitBitmapRectToWindow(WIN_HABITAT_POPUP, sHabitatEncounters_Gfx, i * HABITAT_ICON_SIZE, active ? 0 : HABITAT_ICON_SIZE, HABITAT_ENCOUNTER_TYPE_ICONS_WIDTH, HABITAT_ICON_SIZE * 2,
+        BlitBitmapRectToWindow(WIN_HABITAT_POPUP, sEncounterTypes_Gfx, i * HABITAT_ICON_SIZE, active ? 0 : HABITAT_ICON_SIZE, HABITAT_ENCOUNTER_TYPE_ICONS_WIDTH, HABITAT_ICON_SIZE * 2,
                                HABITAT_ICON_X(slot, count), HABITAT_ICON_Y, HABITAT_ICON_SIZE, HABITAT_ICON_SIZE);
         slot++;
     }
