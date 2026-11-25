@@ -258,8 +258,9 @@ STATIC_ASSERT(WIN_SORT_MENU_FRAME_BASE_TILE + WIN_SORT_MENU_FRAME_TILES <= WIN_P
 #define HABITAT_POPUP_NAME_WIDTH        (12 * TILE_WIDTH)
 
 #define HABITAT_ICON_SIZE                   16
+#define HABITAT_ICON_VISIBLE                15
 #define HABITAT_ICON_GAP                    3
-#define HABITAT_ICON_PITCH                  (HABITAT_ICON_SIZE + HABITAT_ICON_GAP)
+#define HABITAT_ICON_PITCH                  (HABITAT_ICON_VISIBLE + HABITAT_ICON_GAP)
 #define HABITAT_ICON_X(i, n)                ((WIN_HABITAT_POPUP_WIDTH * TILE_WIDTH + HABITAT_ICON_GAP - HABITAT_ICON_PITCH * (n)) / 2 + HABITAT_ICON_PITCH * (i))
 #define HABITAT_ICON_Y                      24
 #define HABITAT_ENCOUNTER_TYPE_ICONS_WIDTH  (HABITAT_ICON_SIZE * HABITAT_ENCOUNTER_TYPE_COUNT)
@@ -497,7 +498,7 @@ static const u8 sTextColors[][3] =
     // use BG pal 0
     [COLORID_HABITAT_UNKNOWN]   = {0, 1, 4 },
     // use BG pal 2
-    [COLORID_HABITAT_LOCATION]  = {0, 1, 4 },
+    [COLORID_HABITAT_LOCATION]  = {0, 3, 1 },
 };
 
 struct SortRow
