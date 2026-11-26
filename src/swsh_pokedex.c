@@ -264,6 +264,7 @@ STATIC_ASSERT(WIN_SORT_MENU_FRAME_BASE_TILE + WIN_SORT_MENU_FRAME_TILES <= WIN_P
 #define HABITAT_ICON_X(i, n)                ((WIN_HABITAT_POPUP_WIDTH * TILE_WIDTH + HABITAT_ICON_GAP - HABITAT_ICON_PITCH * (n)) / 2 + HABITAT_ICON_PITCH * (i))
 #define HABITAT_ICON_Y                      24
 #define HABITAT_ENCOUNTER_TYPE_ICONS_WIDTH  (HABITAT_ICON_SIZE * HABITAT_ENCOUNTER_TYPE_COUNT)
+#define HABITAT_TIME_ICONS_WIDTH            (HABITAT_ICON_SIZE * TIMES_OF_DAY_COUNT)
 
 #define HABITAT_UNKNOWN_TEXT_Y  4
 
@@ -370,6 +371,12 @@ enum HabitatView
     HABITAT_VIEW_LANDMARKS,
 };
 
+enum HabitatMode
+{
+    HABITAT_MODE_TYPES,
+    HABITAT_MODE_TIMES,
+};
+
 enum HabitatStep
 {
     HABITAT_STEP_IDLE,
@@ -450,6 +457,9 @@ struct SwShPokedex
     bool8 habitatCursorStepped;
     u8 hoverMapSec;
     u8 popupMapSec;
+    bool8 popupStale;
+    bool8 promptStale;
+    u8 habitatMode;
     u8 popupAnimId;
     bool8 popupSlidePending;
     bool8 popupRight;
@@ -459,6 +469,7 @@ static void SpriteCB_SlideCursorY(struct Sprite *);
 static void SpriteCB_ScrollThumb(struct Sprite *);
 static void SpriteCB_HabitatCursor(struct Sprite *);
 static bool32 HabitatViewHasLocations(enum HabitatView view);
+static void PrintPrompt(void);
 
 static EWRAM_DATA struct SwShPokedex *sPokedex = NULL;
 static EWRAM_DATA u16 sLastNatNum = 0;
@@ -479,6 +490,7 @@ static const u32 sHabitatMarker_Gfx[]               = INCGFX_U32("graphics/poked
 static const u32 sHabitatCursor_Gfx[]               = INCGFX_U32("graphics/pokedex/swsh/habitat_cursor.png", ".4bpp.smol");
 static const u32 sEncounterPopup_Gfx[]              = INCGFX_U32("graphics/pokedex/swsh/encounter_popup.png", ".4bpp.smol");
 static const u8 sEncounterTypes_Gfx[]               = INCGFX_U8("graphics/pokedex/swsh/encounter_types.png", ".4bpp");
+static const u8 sEncounterTimes_Gfx[]               = INCGFX_U8("graphics/pokedex/swsh/encounter_times.png", ".4bpp");
 static const u32 sHabitatGlow_Gfx[]                 = INCGFX_U32("graphics/pokedex/area_glow.png", ".4bpp.smol");
 static const u16 sHabitatGlow_Pal[]                 = INCGFX_U16("graphics/pokedex/area_glow.png", ".gbapal");
 static const u32 sHabitatDot_Gfx[]                  = INCGFX_U32("graphics/pokedex/area_marker.png", ".4bpp.smol");
@@ -2812,32 +2824,45 @@ static bool32 IsHabitatPopupCovering(u32 mapSec, bool32 right)
 
 static void DrawHabitatPopup(u32 mapSec)
 {
-    u32 count = HABITAT_ENCOUNTER_TYPE_COUNT;
-
-    if (SWSH_POKEDEX_ENCOUNTER_TYPE_ACTIVE_ONLY)
+    CopyToWindowPixelBuffer(WIN_HABITAT_POPUP, sEncounterPopup_Gfx, 0, 0);
+    if (sPokedex->habitatMode == HABITAT_MODE_TIMES)
     {
-        count = 0;
-        for (u32 i = 0; i < HABITAT_ENCOUNTER_TYPE_COUNT; i++)
+        for (u32 t = 0; t < TIMES_OF_DAY_COUNT; t++)
         {
-            if (sPokedex->habitatFlags[mapSec] & (1 << i))
-            {
-                count++;
-            }
+            bool32 active = (sPokedex->habitatTimes[mapSec] & (1 << t)) != 0;
+
+            BlitBitmapRectToWindow(WIN_HABITAT_POPUP, sEncounterTimes_Gfx, t * HABITAT_ICON_SIZE, active ? 0 : HABITAT_ICON_SIZE, HABITAT_TIME_ICONS_WIDTH, HABITAT_ICON_SIZE * 2,
+                                   HABITAT_ICON_X(t, TIMES_OF_DAY_COUNT), HABITAT_ICON_Y, HABITAT_ICON_SIZE, HABITAT_ICON_SIZE);
         }
     }
-
-    CopyToWindowPixelBuffer(WIN_HABITAT_POPUP, sEncounterPopup_Gfx, 0, 0);
-    for (u32 i = 0, slot = 0; i < HABITAT_ENCOUNTER_TYPE_COUNT; i++)
+    else
     {
-        bool32 active = (sPokedex->habitatFlags[mapSec] & (1 << i)) != 0;
+        u32 count = HABITAT_ENCOUNTER_TYPE_COUNT;
 
-        if (SWSH_POKEDEX_ENCOUNTER_TYPE_ACTIVE_ONLY && !active)
+        if (SWSH_POKEDEX_ENCOUNTER_TYPE_ACTIVE_ONLY)
         {
-            continue;
+            count = 0;
+            for (u32 i = 0; i < HABITAT_ENCOUNTER_TYPE_COUNT; i++)
+            {
+                if (sPokedex->habitatFlags[mapSec] & (1 << i))
+                {
+                    count++;
+                }
+            }
         }
-        BlitBitmapRectToWindow(WIN_HABITAT_POPUP, sEncounterTypes_Gfx, i * HABITAT_ICON_SIZE, active ? 0 : HABITAT_ICON_SIZE, HABITAT_ENCOUNTER_TYPE_ICONS_WIDTH, HABITAT_ICON_SIZE * 2,
-                               HABITAT_ICON_X(slot, count), HABITAT_ICON_Y, HABITAT_ICON_SIZE, HABITAT_ICON_SIZE);
-        slot++;
+
+        for (u32 i = 0, slot = 0; i < HABITAT_ENCOUNTER_TYPE_COUNT; i++)
+        {
+            bool32 active = (sPokedex->habitatFlags[mapSec] & (1 << i)) != 0;
+
+            if (SWSH_POKEDEX_ENCOUNTER_TYPE_ACTIVE_ONLY && !active)
+            {
+                continue;
+            }
+            BlitBitmapRectToWindow(WIN_HABITAT_POPUP, sEncounterTypes_Gfx, i * HABITAT_ICON_SIZE, active ? 0 : HABITAT_ICON_SIZE, HABITAT_ENCOUNTER_TYPE_ICONS_WIDTH, HABITAT_ICON_SIZE * 2,
+                                   HABITAT_ICON_X(slot, count), HABITAT_ICON_Y, HABITAT_ICON_SIZE, HABITAT_ICON_SIZE);
+            slot++;
+        }
     }
     GetMapName(gStringVar1, mapSec, 0);
     PrintDexText(WIN_HABITAT_POPUP, FONT_SHORT_NARROW,
@@ -2846,6 +2871,7 @@ static void DrawHabitatPopup(u32 mapSec)
                  COLORID_HABITAT_LOCATION, gStringVar1);
     CopyWindowToVram(WIN_HABITAT_POPUP, COPYWIN_GFX);
     sPokedex->popupMapSec = mapSec;
+    sPokedex->popupStale = FALSE;
 }
 
 static void PrintHabitatPopup(u32 mapSec)
@@ -2884,10 +2910,11 @@ static void ResetHabitatPopup(void)
     sPokedex->popupRight = FALSE;
 }
 
-static void UpdateHabitatPopup(void)
+static bool32 UpdateHabitatPopup(void)
 {
     struct ComfyAnim *anim = &gComfyAnims[sPokedex->popupAnimId];
     bool32 slidingOut = (anim->config.data.easing.to == Q_24_8(HABITAT_POPUP_HIDDEN_Y));
+    bool32 drawn = FALSE;
 
     if (sPokedex->popupSlidePending)
     {
@@ -2908,7 +2935,7 @@ static void UpdateHabitatPopup(void)
     else if (sPokedex->popupMapSec == MAPSEC_NONE || (slidingOut && anim->completed))
     {
         PrintHabitatPopup(sPokedex->hoverMapSec);
-        return;
+        return TRUE;
     }
     else if (IsHabitatPopupCovering(sPokedex->hoverMapSec, sPokedex->popupRight))
     {
@@ -2919,9 +2946,10 @@ static void UpdateHabitatPopup(void)
     }
     else
     {
-        if (sPokedex->popupMapSec != sPokedex->hoverMapSec)
+        if (sPokedex->popupMapSec != sPokedex->hoverMapSec || sPokedex->popupStale)
         {
             DrawHabitatPopup(sPokedex->hoverMapSec);
+            drawn = TRUE;
         }
         if (slidingOut)
         {
@@ -2929,6 +2957,7 @@ static void UpdateHabitatPopup(void)
         }
     }
     ChangeBgY(1, ReadComfyAnimValueSmooth(anim) << 8, BG_COORD_SET);
+    return drawn;
 }
 
 static void UpdateHabitat(void)
@@ -2964,7 +2993,11 @@ static void UpdateHabitat(void)
         if (sPokedex->habitatStep == HABITAT_STEP_READY)
         {
             sPokedex->hoverMapSec = GetHabitatHoverMapSec();
-            UpdateHabitatPopup();
+            if (!UpdateHabitatPopup() && sPokedex->promptStale)
+            {
+                sPokedex->promptStale = FALSE;
+                PrintPrompt();
+            }
         }
     }
 }
@@ -2991,18 +3024,29 @@ static void PrintPrompt(void)
     }
     else if (sPokedex->page == DEX_PAGE_HABITAT)
     {
+        u8 *end = gStringVar4;
+
+        if (SWSH_POKEDEX_ENCOUNTER_TIME && HabitatViewHasLocations(sPokedex->habitatView))
+        {
+            if (sPokedex->habitatMode == HABITAT_MODE_TYPES)
+            {
+                end = StringCopy(end, COMPOUND_STRING("{L_BUTTON} Times{CLEAR 7}"));
+            }
+            else
+            {
+                end = StringCopy(end, COMPOUND_STRING("{L_BUTTON} Encounters{CLEAR 7}"));
+            }
+        }
         if (sPokedex->habitatView == HABITAT_VIEW_ROUTES && HabitatViewHasLocations(HABITAT_VIEW_LANDMARKS))
         {
-            str = COMPOUND_STRING("{R_BUTTON} Landmarks{CLEAR 7}{B_BUTTON} Back");
+            end = StringCopy(end, COMPOUND_STRING("{R_BUTTON} Landmarks{CLEAR 7}"));
         }
         else if (sPokedex->habitatView == HABITAT_VIEW_LANDMARKS && HabitatViewHasLocations(HABITAT_VIEW_ROUTES))
         {
-            str = COMPOUND_STRING("{R_BUTTON} Routes{CLEAR 7}{B_BUTTON} Back");
+            end = StringCopy(end, COMPOUND_STRING("{R_BUTTON} Routes{CLEAR 7}"));
         }
-        else
-        {
-            str = COMPOUND_STRING("{B_BUTTON} Back");
-        }
+        StringCopy(end, COMPOUND_STRING("{B_BUTTON} Back"));
+        str = gStringVar4;
     }
 
     if (str != NULL)
@@ -3366,6 +3410,15 @@ static void Task_SwShPokedexInput(u8 taskId)
                 PrintPrompt();
                 sPokedex->habitatStep = HABITAT_STEP_MARKERS;
             }
+        }
+        else if (SWSH_POKEDEX_ENCOUNTER_TIME
+              && JOY_NEW(L_BUTTON)
+              && sPokedex->habitatStep == HABITAT_STEP_READY
+              && sPokedex->habitatCursorShown)
+        {
+            sPokedex->habitatMode = (sPokedex->habitatMode == HABITAT_MODE_TYPES) ? HABITAT_MODE_TIMES : HABITAT_MODE_TYPES;
+            sPokedex->popupStale = TRUE;
+            sPokedex->promptStale = TRUE;
         }
         else if (sPokedex->habitatCursorShown)
         {
