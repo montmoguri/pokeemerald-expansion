@@ -362,6 +362,8 @@ enum HabitatEncounterType
 #define HABITAT_FLAG_ROUTE          (1 << HABITAT_ENCOUNTER_TYPE_COUNT)
 #define HABITAT_FLAG_LANDMARK       (1 << (HABITAT_ENCOUNTER_TYPE_COUNT + 1))
 
+#define HABITAT_TIMES_ALL           ((1 << TIMES_OF_DAY_COUNT) - 1)
+
 enum HabitatView
 {
     HABITAT_VIEW_ROUTES,
@@ -428,6 +430,7 @@ struct SwShPokedex
     u8 scrollThumbAnimId;
     u32 cursorBobAnimId;
     u8 habitatFlags[MAPSEC_COUNT];
+    u8 habitatTimes[MAPSEC_COUNT];
     u8 habitatView;
     u8 habitatReturnPage;
     struct HabitatMarker habitatMarkers[MAX_SPRITES];
@@ -2138,7 +2141,7 @@ static bool32 HabitatTableHasSpecies(const struct WildPokemonInfo *info, enum Sp
     return FALSE;
 }
 
-static void SetHabitatLocation(u32 mapGroup, u32 mapNum, u32 types)
+static void SetHabitatLocation(u32 mapGroup, u32 mapNum, u32 types, u32 times)
 {
     const struct MapHeader *header = Overworld_GetMapHeaderByGroupAndId(mapGroup, mapNum);
     u32 mapSec = header->regionMapSectionId;
@@ -2152,6 +2155,7 @@ static void SetHabitatLocation(u32 mapGroup, u32 mapNum, u32 types)
         }
     }
     sPokedex->habitatFlags[mapSec] |= types;
+    sPokedex->habitatTimes[mapSec] |= times;
 }
 
 static bool32 IsHabitatLandmarkOverride(u32 mapSec)
@@ -2251,9 +2255,16 @@ static u32 GetHabitatEncounterTypes(u32 headerId, enum Species species, enum Tim
     return types;
 }
 
+static bool32 IsHabitatTimeSlotEmpty(const struct WildEncounterTypes *tables)
+{
+    return tables->landMonsInfo == NULL && tables->waterMonsInfo == NULL
+        && tables->fishingMonsInfo == NULL && tables->rockSmashMonsInfo == NULL;
+}
+
 static void BuildHabitatData(enum Species species)
 {
     memset(sPokedex->habitatFlags, 0, sizeof(sPokedex->habitatFlags));
+    memset(sPokedex->habitatTimes, 0, sizeof(sPokedex->habitatTimes));
     for (u32 i = 0; i < ARRAY_COUNT(sSpeciesHiddenFromHabitat); i++)
     {
         if (sSpeciesHiddenFromHabitat[i] == species)
@@ -2263,7 +2274,6 @@ static void BuildHabitatData(enum Species species)
     }
 
     enum RegionMapType currentRegionMapType = GetRegionMapType(gMapHeader.regionMapSectionId);
-    enum TimeOfDay timeOfDay = GetTimeOfDayForDex();
     u32 alteringCaveCounter = 0;
     u32 alteringCaveId = VarGet(VAR_ALTERING_CAVE_WILD_SET);
 
@@ -2276,7 +2286,7 @@ static void BuildHabitatData(enum Species species)
     {
         if (species == sFeebasData[i][0])
         {
-            SetHabitatLocation(sFeebasData[i][1], sFeebasData[i][2], HABITAT_FLAG_FISH);
+            SetHabitatLocation(sFeebasData[i][1], sFeebasData[i][2], HABITAT_FLAG_FISH, HABITAT_TIMES_ALL);
         }
     }
 
@@ -2298,10 +2308,48 @@ static void BuildHabitatData(enum Species species)
             }
         }
 
-        u32 types = GetHabitatEncounterTypes(i, species, timeOfDay);
+        u32 types = 0;
+        u32 times = 0;
+
+        if (!OW_TIME_OF_DAY_ENCOUNTERS)
+        {
+            types = GetHabitatEncounterTypes(i, species, TIME_OF_DAY_DEFAULT);
+            if (types != 0)
+            {
+                times = HABITAT_TIMES_ALL;
+            }
+        }
+        else
+        {
+            u32 fallbackTypes = GetHabitatEncounterTypes(i, species, OW_TIME_OF_DAY_FALLBACK);
+
+            for (enum TimeOfDay timeOfDay = 0; timeOfDay < TIMES_OF_DAY_COUNT; timeOfDay++)
+            {
+                enum TimeOfDay slot = GenConfigTimeOfDay(timeOfDay);
+                u32 slotTypes;
+
+                if (slot == OW_TIME_OF_DAY_FALLBACK)
+                {
+                    slotTypes = fallbackTypes;
+                }
+                else if (IsHabitatTimeSlotEmpty(&gWildMonHeaders[i].encounterTypes[slot]))
+                {
+                    slotTypes = OW_TIME_OF_DAY_DISABLE_FALLBACK ? 0 : fallbackTypes;
+                }
+                else
+                {
+                    slotTypes = GetHabitatEncounterTypes(i, species, slot);
+                }
+                if (slotTypes != 0)
+                {
+                    types |= slotTypes;
+                    times |= 1 << timeOfDay;
+                }
+            }
+        }
         if (types != 0)
         {
-            SetHabitatLocation(gWildMonHeaders[i].mapGroup, gWildMonHeaders[i].mapNum, types);
+            SetHabitatLocation(gWildMonHeaders[i].mapGroup, gWildMonHeaders[i].mapNum, types, times);
         }
     }
 
@@ -2320,19 +2368,23 @@ static void BuildHabitatData(enum Species species)
         {
             if (gWildMonHeaders[j].mapGroup == mapGroup && gWildMonHeaders[j].mapNum == mapNum)
             {
-                const struct WildEncounterTypes *tables = &gWildMonHeaders[j].encounterTypes[timeOfDay];
-                const struct WildEncounterTypes *fallback = &gWildMonHeaders[j].encounterTypes[OW_TIME_OF_DAY_FALLBACK];
                 u32 types = 0;
 
-                if (GetHabitatTable(tables->landMonsInfo, fallback->landMonsInfo) != NULL)
+                for (enum TimeOfDay timeOfDay = 0; timeOfDay < TIMES_OF_DAY_COUNT; timeOfDay++)
                 {
-                    types |= HABITAT_FLAG_WALK;
+                    const struct WildEncounterTypes *tables = &gWildMonHeaders[j].encounterTypes[GenConfigTimeOfDay(timeOfDay)];
+                    const struct WildEncounterTypes *fallback = &gWildMonHeaders[j].encounterTypes[OW_TIME_OF_DAY_FALLBACK];
+
+                    if (GetHabitatTable(tables->landMonsInfo, fallback->landMonsInfo) != NULL)
+                    {
+                        types |= HABITAT_FLAG_WALK;
+                    }
+                    if (GetHabitatTable(tables->waterMonsInfo, fallback->waterMonsInfo) != NULL)
+                    {
+                        types |= HABITAT_FLAG_SURF;
+                    }
                 }
-                if (GetHabitatTable(tables->waterMonsInfo, fallback->waterMonsInfo) != NULL)
-                {
-                    types |= HABITAT_FLAG_SURF;
-                }
-                SetHabitatLocation(mapGroup, mapNum, types);
+                SetHabitatLocation(mapGroup, mapNum, types, HABITAT_TIMES_ALL);
                 break;
             }
         }
