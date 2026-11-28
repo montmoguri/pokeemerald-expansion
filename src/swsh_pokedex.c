@@ -13,7 +13,6 @@
 #include "overworld.h"
 #include "palette.h"
 #include "pokedex.h"
-#include "pokedex_area_region_map.h"
 #include "pokedex_common.h"
 #include "region_map.h"
 #include "roamer.h"
@@ -59,6 +58,7 @@
 
 #define DEX_TEXT_PAL_NUM        1
 #define HABITAT_POPUP_PAL_NUM   2
+#define HABITAT_MAP_PAL_NUM     7
 #define DEX_PAL_BANK_COUNT      3
 #define LIST_TOP_BAR_TEXT_Y     4
 #define PROMPT_TEXT_Y           0
@@ -381,6 +381,7 @@ enum HabitatMode
 enum HabitatStep
 {
     HABITAT_STEP_IDLE,
+    HABITAT_STEP_BUILD,
     HABITAT_STEP_WAIT_PAGE,
     HABITAT_STEP_MARKERS,
     HABITAT_STEP_CURSOR,
@@ -408,7 +409,7 @@ struct SwShPokedex
     u8 page;
     u8 bg1Alpha;
     u8 bg1Page;
-    bool8 entryStale;
+    bool8 bg1Stale;
     bool8 entryInPlace;
     bool8 listStale;
     u8 bg1PrintStep;
@@ -419,7 +420,6 @@ struct SwShPokedex
     u8 bg2Alpha;
     u8 bg3White;
     bool8 bg3Habitat;
-    bool8 bg3Loading;
     u16 listNatNum[NATIONAL_DEX_COUNT];
     u16 listCount;
     u16 listCursor;
@@ -1794,7 +1794,7 @@ static void MoveListCursor(s32 delta, bool32 allowWrap)
 
 static void MoveEntryCursor(s32 delta, bool32 held)
 {
-    if (held && sPokedex->entryStale)
+    if (held && sPokedex->bg1Stale)
     {
         return;
     }
@@ -1805,7 +1805,7 @@ static void MoveEntryCursor(s32 delta, bool32 held)
         {
             SeekListTo(index);
             SlideListSprites();
-            sPokedex->entryStale = TRUE;
+            sPokedex->bg1Stale = TRUE;
             sPokedex->entryInPlace = held;
             if (!held)
             {
@@ -2027,6 +2027,15 @@ static void LoadBg2Page(enum DexPage page)
     ScheduleBgCopyTilemapToVram(2);
 }
 
+static void LoadHabitatMapGfx(void)
+{
+    const struct RegionMapInfo *regionMap = &gRegionMapInfos[GetRegionMapType(gMapHeader.regionMapSectionId)];
+
+    DecompressDataWithHeaderVram(regionMap->dexMapGfx, (void *)BG_CHAR_ADDR(HABITAT_CHAR_BASE));
+    DecompressDataWithHeaderVram(regionMap->dexMapTilemap, (void *)BG_SCREEN_ADDR(HABITAT_TILEMAP_BASE));
+    LoadPalette(regionMap->dexMapPalette, BG_PLTT_ID(HABITAT_MAP_PAL_NUM), regionMap->dexMapPaletteSize);
+}
+
 static void LoadBg3Gfx(bool32 habitat)
 {
     // separate map bases to swap BG3 in one BGCNT write, once its data is in VRAM
@@ -2035,17 +2044,15 @@ static void LoadBg3Gfx(bool32 habitat)
     {
         SetBgAttribute(3, BG_ATTR_CHARBASEINDEX, HABITAT_CHAR_BASE);
         SetBgAttribute(3, BG_ATTR_MAPBASEINDEX, HABITAT_TILEMAP_BASE);
-        LoadPokedexAreaMapGfx();
-        CpuCopy32(gPlttBufferUnfaded, gPlttBufferFaded, BG_PLTT_SIZE);
-        sPokedex->bg3Loading = TRUE;
+        SetBgAttribute(3, BG_ATTR_PALETTEMODE, 1);
     }
     else
     {
         SetBgAttribute(3, BG_ATTR_CHARBASEINDEX, GFX_CHAR_BASE);
         SetBgAttribute(3, BG_ATTR_MAPBASEINDEX, SLIDE_TILEMAP_BASE);
         SetBgAttribute(3, BG_ATTR_PALETTEMODE, 0);
-        ShowBg(3);
     }
+    ShowBg(3);
 }
 
 static void UpdateBg2Fade(enum DexPage page)
@@ -2079,14 +2086,6 @@ static void UpdateBg3Whiteout(bool32 wantHabitat)
             sPokedex->bg3White += min(BLEND_STEP, BLEND_MAX - sPokedex->bg3White);
         else if (sPokedex->bg3X == 0)
             LoadBg3Gfx(wantHabitat);
-    }
-    else if (sPokedex->bg3Loading)
-    {
-        if (!FreeTempTileDataBuffersIfPossible())
-        {
-            sPokedex->bg3Loading = FALSE;
-            ShowBg(3);
-        }
     }
     else
     {
@@ -2182,7 +2181,7 @@ static void SetBg1PageWindows(enum DexPage page)
 
     CopyBgTilemapBufferToVram(1);
     sPokedex->bg1Page = page;
-    sPokedex->entryStale = FALSE;
+    sPokedex->bg1Stale = FALSE;
     sPokedex->entryInPlace = FALSE;
 }
 
@@ -3028,7 +3027,7 @@ static bool32 UpdateHabitatPopup(void)
     return drawn;
 }
 
-static void UpdateHabitat(void)
+static void UpdateHabitat(bool32 frameFree)
 {
     switch (sPokedex->habitatStep)
     {
@@ -3041,6 +3040,7 @@ static void UpdateHabitat(void)
     case HABITAT_STEP_MARKERS:
         CreateHabitatMarkers();
         sPokedex->habitatStep++;
+        frameFree = FALSE;
         break;
     case HABITAT_STEP_CURSOR:
         if (sPokedex->habitatMarkerCount != 0 && !sPokedex->habitatCursorShown)
@@ -3061,12 +3061,17 @@ static void UpdateHabitat(void)
         if (sPokedex->habitatStep == HABITAT_STEP_READY)
         {
             sPokedex->hoverMapSec = GetHabitatHoverMapSec();
-            if (!UpdateHabitatPopup() && sPokedex->promptStale)
+            if (UpdateHabitatPopup())
             {
-                sPokedex->promptStale = FALSE;
-                PrintPrompt();
+                frameFree = FALSE;
             }
         }
+    }
+
+    if (frameFree && sPokedex->promptStale)
+    {
+        sPokedex->promptStale = FALSE;
+        PrintPrompt();
     }
 }
 
@@ -3143,17 +3148,25 @@ static void SetPage(enum DexPage page)
     }
     sPokedex->page = page;
     sPokedex->bg1PrintStep = 0;
-    sPokedex->habitatStep = HABITAT_STEP_IDLE;
+    sPokedex->promptStale = FALSE;
     if (page == DEX_PAGE_HABITAT)
     {
-        BuildHabitatData(NationalPokedexNumToSpecies(sPokedex->listNatNum[sPokedex->listCursor]));
-        sPokedex->habitatView = HabitatViewHasLocations(HABITAT_VIEW_ROUTES) ? HABITAT_VIEW_ROUTES : HABITAT_VIEW_LANDMARKS;
-        sPokedex->habitatStep = HABITAT_STEP_WAIT_PAGE;
+        // delay data and prompt, see Task_SwShPokedexInput
+        sPokedex->habitatStep = HABITAT_STEP_BUILD;
+
+        if (sPokedex->bg1Page == DEX_PAGE_HABITAT)
+        {
+            sPokedex->bg1Stale = TRUE;
+        }
     }
-    PrintPrompt();
+    else
+    {
+        sPokedex->habitatStep = HABITAT_STEP_IDLE;
+        PrintPrompt();
+    }
 }
 
-static void UpdatePageTransition(bool32 frameFree)
+static bool32 UpdatePageTransition(bool32 frameFree)
 {
     enum DexPage page = sPokedex->page;
     bool32 wantHabitat = (page == DEX_PAGE_HABITAT);
@@ -3170,7 +3183,7 @@ static void UpdatePageTransition(bool32 frameFree)
         }
     }
 
-    if (frameFree && (sPokedex->bg1Page != page || sPokedex->entryStale) && !bg1Printed)
+    if (frameFree && (sPokedex->bg1Page != page || sPokedex->bg1Stale) && !bg1Printed)
     {
         PrintBg1PageStep(page);
         frameFree = FALSE;
@@ -3180,7 +3193,7 @@ static void UpdatePageTransition(bool32 frameFree)
         }
     }
 
-    if (sPokedex->bg1Alpha > 0 && (sPokedex->bg1Page != page || (sPokedex->entryStale && !sPokedex->entryInPlace)))
+    if (sPokedex->bg1Alpha > 0 && (sPokedex->bg1Page != page || (sPokedex->bg1Stale && !sPokedex->entryInPlace)))
     {
         UpdateBg1Fade(FALSE);
     }
@@ -3206,11 +3219,12 @@ static void UpdatePageTransition(bool32 frameFree)
         {
             UpdateSpriteFade(TRUE);
         }
-        else if (sPokedex->bg1Page != page || sPokedex->entryStale)
+        else if (sPokedex->bg1Page != page || sPokedex->bg1Stale)
         {
             if (bg1Printed && frameFree)
             {
                 SetBg1PageWindows(page);
+                frameFree = FALSE;
             }
         }
         else
@@ -3229,11 +3243,12 @@ static void UpdatePageTransition(bool32 frameFree)
             UpdateBg3Whiteout(wantHabitat);
         }
     }
-    else if (page == DEX_PAGE_HABITAT && sPokedex->bg1Page != page)
+    else if (page == DEX_PAGE_HABITAT && (sPokedex->bg1Page != page || sPokedex->bg1Stale))
     {
         if (bg1Printed && frameFree)
         {
             SetBg1PageWindows(page);
+            frameFree = FALSE;
         }
     }
     else if (page == DEX_PAGE_HABITAT && sPokedex->bg1Alpha < BLEND_MAX)
@@ -3248,6 +3263,7 @@ static void UpdatePageTransition(bool32 frameFree)
     {
         UpdateBg2Fade(page);
     }
+    return frameFree;
 }
 
 static void UpdateBg3Slide(void)
@@ -3385,15 +3401,24 @@ static void HandleSortMenuInput(void)
 
 static void Task_SwShPokedexInput(u8 taskId)
 {
-    bool32 monReloaded = sPokedex->monStale;
+    bool32 frameFree = TRUE;
 
-    if (monReloaded)
+    if (sPokedex->monStale)
     {
         UpdateMonSprite();
+        frameFree = FALSE;
+    }
+    else if (sPokedex->habitatStep == HABITAT_STEP_BUILD)
+    {
+        BuildHabitatData(NationalPokedexNumToSpecies(sPokedex->listNatNum[sPokedex->listCursor]));
+        sPokedex->habitatView = HabitatViewHasLocations(HABITAT_VIEW_ROUTES) ? HABITAT_VIEW_ROUTES : HABITAT_VIEW_LANDMARKS;
+        sPokedex->habitatStep = HABITAT_STEP_WAIT_PAGE;
+        sPokedex->promptStale = TRUE;
+        frameFree = FALSE;
     }
     UpdateBg3Slide();
-    UpdatePageTransition(!monReloaded);
-    UpdateHabitat();
+    frameFree = UpdatePageTransition(frameFree);
+    UpdateHabitat(frameFree);
     if (SWSH_POKEDEX_MON_IDLE_ANIMS)
     {
         RunMonIdleTimer();
@@ -3475,7 +3500,7 @@ static void Task_SwShPokedexInput(u8 taskId)
             {
                 sPokedex->habitatView = other;
                 DestroyHabitatMarkers();
-                PrintPrompt();
+                sPokedex->promptStale = TRUE;
                 sPokedex->habitatStep = HABITAT_STEP_MARKERS;
             }
         }
@@ -3536,6 +3561,7 @@ void CB2_OpenPokedex_SwSh(void)
         {
             DecompressAndCopyTileDataToVram(2, sHabitatGlow_Gfx, 0, HABITAT_GLOW_BASE_TILE, 0);
         }
+        LoadHabitatMapGfx();
         gMain.state++;
         break;
     case 3:
