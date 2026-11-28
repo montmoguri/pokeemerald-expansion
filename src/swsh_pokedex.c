@@ -252,6 +252,7 @@ STATIC_ASSERT(WIN_SORT_MENU_FRAME_BASE_TILE + WIN_SORT_MENU_FRAME_TILES <= WIN_P
 
 #define HABITAT_POPUP_HIDDEN_Y          (WIN_HABITAT_POPUP_HEIGHT * TILE_HEIGHT)
 #define HABITAT_POPUP_RIGHT_X           128
+#define HABITAT_POPUP_PERSISTENT        (SWSH_POKEDEX_ENCOUNTER_INFO_ALWAYS_ON && !SWSH_POKEDEX_ENCOUNTER_TYPE_ACTIVE_ONLY)
 #define HABITAT_POPUP_SLIDE_FRAMES      8
 #define HABITAT_POPUP_NAME_X            TILE_WIDTH
 #define HABITAT_POPUP_NAME_Y            TILE_HEIGHT
@@ -463,6 +464,7 @@ struct SwShPokedex
     u8 popupAnimId;
     bool8 popupSlidePending;
     bool8 popupRight;
+    bool8 popupShown;
 };
 
 static void SpriteCB_SlideCursorY(struct Sprite *);
@@ -1408,7 +1410,6 @@ static void CreateListSprites(void)
         .durationFrames = 1,
         .easingFunc = ComfyAnimEasing_EaseOutCubic,
     });
-    sPokedex->popupMapSec = MAPSEC_NONE;
 
     sPokedex->hoverBarSpriteId = CreateSprite(&sSpriteTemplate_HoverBar, HOVER_BAR_X, cursorY, SUBPRIORITY_HOVER_BAR);
     SetSubspriteTables(&gSprites[sPokedex->hoverBarSpriteId], sSubspriteTable_HoverBar);
@@ -2777,7 +2778,15 @@ static u32 GetHabitatHoverMapSec(void)
     {
         u32 mapSec = GetRegionMapSecIdAt(GetHabitatCursorX() / TILE_WIDTH, GetHabitatCursorY() / TILE_HEIGHT);
 
-        if (mapSec < MAPSEC_NONE && (sPokedex->habitatFlags[mapSec] & HABITAT_FLAG_ROUTE))
+        if (mapSec >= MAPSEC_NONE)
+        {
+            return MAPSEC_NONE;
+        }
+        if (sPokedex->habitatFlags[mapSec] & HABITAT_FLAG_ROUTE)
+        {
+            return mapSec;
+        }
+        if (HABITAT_POPUP_PERSISTENT && !IsHabitatLandmarkOverride(mapSec))
         {
             return mapSec;
         }
@@ -2806,7 +2815,7 @@ static bool32 IsHabitatPopupCovering(u32 mapSec, bool32 right)
     s32 fpLeft = right ? HABITAT_POPUP_RIGHT_X : 0;
     s32 fpRight = right ? DISPLAY_WIDTH : WIN_HABITAT_POPUP_WIDTH * TILE_WIDTH;
 
-    if (SWSH_POKEDEX_HABITAT_GLOWS)
+    if (SWSH_POKEDEX_HABITAT_GLOWS || mapSec == MAPSEC_NONE)
     {
         boxX = GetHabitatCursorX() + HABITAT_CURSOR_OFFSET_X - HABITAT_CURSOR_SIZE / 2;
         boxY = GetHabitatCursorY() + HABITAT_CURSOR_OFFSET_Y - HABITAT_CURSOR_BOB_RANGE - HABITAT_CURSOR_SIZE / 2;
@@ -2824,12 +2833,20 @@ static bool32 IsHabitatPopupCovering(u32 mapSec, bool32 right)
 
 static void DrawHabitatPopup(u32 mapSec)
 {
+    u32 flags = 0;
+    u32 times = 0;
+
+    if (mapSec != MAPSEC_NONE)
+    {
+        flags = sPokedex->habitatFlags[mapSec];
+        times = sPokedex->habitatTimes[mapSec];
+    }
     CopyToWindowPixelBuffer(WIN_HABITAT_POPUP, sEncounterPopup_Gfx, 0, 0);
     if (sPokedex->habitatMode == HABITAT_MODE_TIMES)
     {
         for (u32 t = 0; t < TIMES_OF_DAY_COUNT; t++)
         {
-            bool32 active = (sPokedex->habitatTimes[mapSec] & (1 << t)) != 0;
+            bool32 active = (times & (1 << t)) != 0;
 
             BlitBitmapRectToWindow(WIN_HABITAT_POPUP, sEncounterTimes_Gfx, t * HABITAT_ICON_SIZE, active ? 0 : HABITAT_ICON_SIZE, HABITAT_TIME_ICONS_WIDTH, HABITAT_ICON_SIZE * 2,
                                    HABITAT_ICON_X(t, TIMES_OF_DAY_COUNT), HABITAT_ICON_Y, HABITAT_ICON_SIZE, HABITAT_ICON_SIZE);
@@ -2844,7 +2861,7 @@ static void DrawHabitatPopup(u32 mapSec)
             count = 0;
             for (u32 i = 0; i < HABITAT_ENCOUNTER_TYPE_COUNT; i++)
             {
-                if (sPokedex->habitatFlags[mapSec] & (1 << i))
+                if (flags & (1 << i))
                 {
                     count++;
                 }
@@ -2853,7 +2870,7 @@ static void DrawHabitatPopup(u32 mapSec)
 
         for (u32 i = 0, slot = 0; i < HABITAT_ENCOUNTER_TYPE_COUNT; i++)
         {
-            bool32 active = (sPokedex->habitatFlags[mapSec] & (1 << i)) != 0;
+            bool32 active = (flags & (1 << i)) != 0;
 
             if (SWSH_POKEDEX_ENCOUNTER_TYPE_ACTIVE_ONLY && !active)
             {
@@ -2864,21 +2881,23 @@ static void DrawHabitatPopup(u32 mapSec)
             slot++;
         }
     }
-    GetMapName(gStringVar1, mapSec, 0);
-    PrintDexText(WIN_HABITAT_POPUP, FONT_SHORT_NARROW,
-                 HABITAT_POPUP_NAME_X + GetStringCenterAlignXOffset(FONT_SHORT_NARROW, gStringVar1, HABITAT_POPUP_NAME_WIDTH),
-                 HABITAT_POPUP_NAME_Y,
-                 COLORID_HABITAT_LOCATION, gStringVar1);
+    if (mapSec != MAPSEC_NONE)
+    {
+        GetMapName(gStringVar1, mapSec, 0);
+        PrintDexText(WIN_HABITAT_POPUP, FONT_SHORT_NARROW,
+                     HABITAT_POPUP_NAME_X + GetStringCenterAlignXOffset(FONT_SHORT_NARROW, gStringVar1, HABITAT_POPUP_NAME_WIDTH),
+                     HABITAT_POPUP_NAME_Y,
+                     COLORID_HABITAT_LOCATION, gStringVar1);
+    }
     CopyWindowToVram(WIN_HABITAT_POPUP, COPYWIN_GFX);
     sPokedex->popupMapSec = mapSec;
     sPokedex->popupStale = FALSE;
+    sPokedex->popupShown = TRUE;
 }
 
 static void PrintHabitatPopup(u32 mapSec)
 {
-    bool32 leftCovered = IsHabitatPopupCovering(mapSec, FALSE);
-
-    sPokedex->popupRight = leftCovered;
+    sPokedex->popupRight = !IsHabitatPopupCovering(mapSec, TRUE);
     ChangeBgX(1, sPokedex->popupRight ? -(HABITAT_POPUP_RIGHT_X << 8) : 0, BG_COORD_SET);
     ChangeBgY(1, HABITAT_POPUP_HIDDEN_Y << 8, BG_COORD_SET);
     DrawHabitatPopup(mapSec);
@@ -2905,7 +2924,7 @@ static void ResetHabitatPopup(void)
         .durationFrames = 1,
         .easingFunc = ComfyAnimEasing_EaseOutCubic,
     }, &gComfyAnims[sPokedex->popupAnimId]);
-    sPokedex->popupMapSec = MAPSEC_NONE;
+    sPokedex->popupShown = FALSE;
     sPokedex->popupSlidePending = FALSE;
     sPokedex->popupRight = FALSE;
 }
@@ -2921,7 +2940,7 @@ static bool32 UpdateHabitatPopup(void)
         sPokedex->popupSlidePending = FALSE;
         SlideHabitatPopup(0);
     }
-    else if (sPokedex->hoverMapSec == MAPSEC_NONE)
+    else if (!HABITAT_POPUP_PERSISTENT && sPokedex->hoverMapSec == MAPSEC_NONE)
     {
         if (!slidingOut)
         {
@@ -2929,10 +2948,10 @@ static bool32 UpdateHabitatPopup(void)
         }
         else if (anim->completed)
         {
-            sPokedex->popupMapSec = MAPSEC_NONE;
+            sPokedex->popupShown = FALSE;
         }
     }
-    else if (sPokedex->popupMapSec == MAPSEC_NONE || (slidingOut && anim->completed))
+    else if (!sPokedex->popupShown || (slidingOut && anim->completed))
     {
         PrintHabitatPopup(sPokedex->hoverMapSec);
         return TRUE;
