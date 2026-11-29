@@ -424,6 +424,7 @@ struct SwShPokedex
     u16 listCount;
     u16 listCursor;
     u16 listScroll;
+    u16 formSpecies;
     u8 cursorSpriteId;
     u8 hoverBarSpriteId;
     u8 scrollThumbSpriteIds[SCROLL_THUMB_SEGMENTS];
@@ -1537,6 +1538,11 @@ static void DestroyListSprites(void)
     ReleaseComfyAnim(sPokedex->popupAnimId);
 }
 
+static void LoadDexForm(void)
+{
+    sPokedex->formSpecies = NationalPokedexNumToSpecies(sPokedex->listNatNum[sPokedex->listCursor]);
+}
+
 static u32 GetDexMonPersonality(enum Species species)
 {
     if (species == SPECIES_UNOWN)
@@ -1608,7 +1614,8 @@ static void UpdateMonSprite(void)
         return;
     }
 
-    enum Species species = NationalPokedexNumToSpecies(sPokedex->listNatNum[sPokedex->listCursor]);
+    LoadDexForm();
+    enum Species species = sPokedex->formSpecies;
     u32 personality = GetDexMonPersonality(species);
     HandleLoadSpecialPokePic(TRUE, MonSpritesGfxManager_GetSpritePtr(MON_SPR_GFX_MANAGER_A, B_POSITION_OPPONENT_LEFT), species, personality);
     LoadSpritePaletteWithTag(GetMonSpritePalFromSpeciesAndPersonality(species, FALSE, personality), species);
@@ -1644,7 +1651,7 @@ static void RunMonIdleTimer(void)
     {
         for (u32 i = 1; i < ARRAY_COUNT(mon->data); i++)
             mon->data[i] = 0;
-        mon->sSpecies = NationalPokedexNumToSpecies(sPokedex->listNatNum[sPokedex->listCursor]);
+        mon->sSpecies = sPokedex->formSpecies;
         mon->callback = SpriteCB_DexMon;
         sPokedex->monAnimTimer = 0;
     }
@@ -1804,6 +1811,7 @@ static void MoveEntryCursor(s32 delta, bool32 held)
         if (IsListIndexSeen(index))
         {
             SeekListTo(index);
+            LoadDexForm();
             SlideListSprites();
             sPokedex->bg1Stale = TRUE;
             sPokedex->entryInPlace = held;
@@ -1910,7 +1918,7 @@ static u32 GetEntryDescriptionLines(void)
     {
         return 0;
     }
-    for (const u8 *desc = GetSpeciesPokedexDescription(NationalPokedexNumToSpecies(natNum)); *desc != EOS; desc++)
+    for (const u8 *desc = GetSpeciesPokedexDescription(sPokedex->formSpecies); *desc != EOS; desc++)
     {
         if (*desc == CHAR_NEWLINE)
         {
@@ -1923,7 +1931,7 @@ static u32 GetEntryDescriptionLines(void)
 static void PrintEntryPageStep(u32 step)
 {
     u32 natNum = sPokedex->listNatNum[sPokedex->listCursor];
-    enum Species species = NationalPokedexNumToSpecies(natNum);
+    enum Species species = sPokedex->formSpecies;
     bool32 caught = GetSetPokedexFlag(natNum, FLAG_GET_CAUGHT);
 
     switch (step)
@@ -2170,7 +2178,7 @@ static void SetBg1PageWindows(enum DexPage page)
 
     if (page == DEX_PAGE_ENTRY)
     {
-        SetTypeIcons(NationalPokedexNumToSpecies(sPokedex->listNatNum[sPokedex->listCursor]));
+        SetTypeIcons(sPokedex->formSpecies);
     }
 
     for (u32 i = sPageWindows[page].first; i < sPageWindows[page].end; i++)
