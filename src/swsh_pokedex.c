@@ -444,7 +444,7 @@ struct SwShPokedex
     u16 formSpecies;
     u8 formIndices[NATIONAL_DEX_COUNT + 1];
     bool8 formFemale;
-    bool8 entryHasForms;
+    bool8 promptHasForms;
     bool8 entryArrowsFade;
     bool8 entryArrows[DEX_ARROW_COUNT];
     u8 arrowSpriteIds[DEX_ARROW_COUNT];
@@ -2470,11 +2470,16 @@ static void UpdateMonFade(bool32 show)
 
 static void SetEntryArrows(void)
 {
-    sPokedex->entryHasForms = (GetDexFormCount() > 1);
+    bool32 hasForms = (GetDexFormCount() > 1);
+
     sPokedex->entryArrows[DEX_ARROW_UP] = (sPokedex->listCursor > 0);
     sPokedex->entryArrows[DEX_ARROW_DOWN] = (sPokedex->listCursor < sPokedex->listCount - 1);
-    sPokedex->entryArrows[DEX_ARROW_LEFT] = sPokedex->entryHasForms;
-    sPokedex->entryArrows[DEX_ARROW_RIGHT] = sPokedex->entryHasForms;
+    sPokedex->entryArrows[DEX_ARROW_LEFT] = hasForms;
+    sPokedex->entryArrows[DEX_ARROW_RIGHT] = hasForms;
+    if (hasForms != sPokedex->promptHasForms)
+    {
+        sPokedex->promptStale = TRUE;
+    }
 }
 
 static void SetBg1PageWindows(enum DexPage page)
@@ -3410,7 +3415,15 @@ static void PrintPrompt(void)
     }
     else if (sPokedex->page == DEX_PAGE_ENTRY)
     {
-        str = COMPOUND_STRING("{A_BUTTON} Motion/Cry{CLEAR 6}{START_BUTTON} Habitat{CLEAR 7}{DPAD_LEFTRIGHT} Forms{CLEAR 7}{B_BUTTON} Back");
+        sPokedex->promptHasForms = (GetDexFormCount() > 1);
+        if (sPokedex->promptHasForms)
+        {
+            str = COMPOUND_STRING("{A_BUTTON} Motion/Cry{CLEAR 6}{START_BUTTON} Habitat{CLEAR 7}{DPAD_LEFTRIGHT} Forms{CLEAR 7}{B_BUTTON} Back");
+        }
+        else
+        {
+            str = COMPOUND_STRING("{A_BUTTON} Motion/Cry{CLEAR 6}{START_BUTTON} Habitat{CLEAR 7}{B_BUTTON} Back");
+        }
     }
     else if (sPokedex->page == DEX_PAGE_HABITAT)
     {
