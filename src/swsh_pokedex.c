@@ -167,6 +167,7 @@ STATIC_ASSERT(WIN_SORT_MENU_FRAME_BASE_TILE + WIN_SORT_MENU_FRAME_TILES <= WIN_P
 #define TAG_DEX_HABITAT_MARKER  55405
 #define TAG_DEX_HABITAT_CURSOR  55406
 #define TAG_DEX_HABITAT_DOT     55407
+#define TAG_DEX_ARROWS          55408
 
 #define LIST_TOP_Y              (sWindowTemplates[WIN_LIST].tilemapTop * TILE_HEIGHT)
 #define LIST_ROW_CENTER_Y(row)  (LIST_TOP_Y + LIST_ROW_HEIGHT / 2 + LIST_ROW_HEIGHT * (row))
@@ -191,6 +192,7 @@ STATIC_ASSERT(WIN_SORT_MENU_FRAME_BASE_TILE + WIN_SORT_MENU_FRAME_TILES <= WIN_P
 #define MON_ENTRY_Y             40
 #define MON_HABITAT_SLIDE_X     40
 #define MON_DEFAULT_PERSONALITY 0xFF
+#define MON_FEMALE_PERSONALITY  0
 #define MON_SHIELD_RIGHT        (CURSOR_X - CURSOR_SIZE / 2)
 
 #define SCROLL_THUMB_X          236
@@ -211,6 +213,12 @@ STATIC_ASSERT(WIN_SORT_MENU_FRAME_BASE_TILE + WIN_SORT_MENU_FRAME_TILES <= WIN_P
 #define TYPE_ICON_PAL_SLOT      13
 #define TYPE_ICON_PAL_COUNT     3
 #define SUBPRIORITY_TYPE_ICON   SUBPRIORITY_MON
+
+#define ARROW_PRIORITY          1
+#define ARROW_TILES             2
+#define ARROW_NUDGE_FRAMES      3
+#define ARROW_NUDGE_STEPS       3
+#define SUBPRIORITY_ARROW       (SUBPRIORITY_MON - 1)
 
 #define HABITAT_MARKER_SIZE         16
 #define HABITAT_MARKER_PRIORITY     2
@@ -286,6 +294,15 @@ enum DexPage
     DEX_PAGE_LIST,
     DEX_PAGE_ENTRY,
     DEX_PAGE_HABITAT,
+};
+
+enum DexArrow
+{
+    DEX_ARROW_UP,
+    DEX_ARROW_DOWN,
+    DEX_ARROW_LEFT,
+    DEX_ARROW_RIGHT,
+    DEX_ARROW_COUNT,
 };
 
 enum EntryPrintStep
@@ -425,6 +442,12 @@ struct SwShPokedex
     u16 listCursor;
     u16 listScroll;
     u16 formSpecies;
+    u8 formIndices[NATIONAL_DEX_COUNT + 1];
+    bool8 formFemale;
+    bool8 entryHasForms;
+    bool8 entryArrowsFade;
+    bool8 entryArrows[DEX_ARROW_COUNT];
+    u8 arrowSpriteIds[DEX_ARROW_COUNT];
     u8 cursorSpriteId;
     u8 hoverBarSpriteId;
     u8 scrollThumbSpriteIds[SCROLL_THUMB_SEGMENTS];
@@ -470,6 +493,7 @@ struct SwShPokedex
 
 static void SpriteCB_SlideCursorY(struct Sprite *);
 static void SpriteCB_ScrollThumb(struct Sprite *);
+static void SpriteCB_DexArrow(struct Sprite *);
 static void SpriteCB_HabitatCursor(struct Sprite *);
 static bool32 HabitatViewHasLocations(enum HabitatView view);
 static void PrintPrompt(void);
@@ -487,6 +511,7 @@ static const u8 sCaughtBallSwSh_Gfx[]                = INCGFX_U8("graphics/poked
 
 static const u32 sHoverBar_Gfx[]                    = INCGFX_U32("graphics/pokedex/swsh/hover_bar.png", ".4bpp.smol");
 static const u16 sHoverBar_Pal[]                    = INCGFX_U16("graphics/pokedex/swsh/hover_bar.png", ".gbapal");
+static const u32 sArrows_Gfx[]                      = INCGFX_U32("graphics/pokedex/swsh/arrows.png", ".4bpp.smol");
 static const u32 sScrollThumb_Gfx[]                 = INCGFX_U32("graphics/pokedex/swsh/scroll_thumb.png", ".4bpp.smol");
 static const u32 sHabitatUnknown_Gfx[]              = INCGFX_U32("graphics/pokedex/swsh/habitat_unknown.png", ".4bpp.smol");
 static const u32 sHabitatMarker_Gfx[]               = INCGFX_U32("graphics/pokedex/swsh/habitat_marker.png", ".4bpp.smol");
@@ -882,6 +907,78 @@ static const struct SpriteTemplate sSpriteTemplate_TypeIcon =
     .paletteTag = TAG_NONE,
     .oam = &sOamData_TypeIcon,
     .callback = SpriteCallbackDummy,
+};
+
+static const struct OamData sOamData_Arrow =
+{
+    .affineMode = ST_OAM_AFFINE_OFF,
+    .objMode = ST_OAM_OBJ_NORMAL,
+    .bpp = ST_OAM_4BPP,
+    .shape = SPRITE_SHAPE(8x8),
+    .size = SPRITE_SIZE(8x8),
+    .priority = ARROW_PRIORITY,
+};
+
+static const struct CompressedSpriteSheet sSpriteSheet_Arrows =
+{
+    .data = sArrows_Gfx,
+    .size = ARROW_TILES * TILE_SIZE_4BPP,
+    .tag = TAG_DEX_ARROWS
+};
+
+static const union AnimCmd sSpriteAnim_ArrowUp[] =
+{
+    ANIMCMD_FRAME(0, 0, FALSE, FALSE),
+    ANIMCMD_END
+};
+
+static const union AnimCmd sSpriteAnim_ArrowDown[] =
+{
+    ANIMCMD_FRAME(0, 0, FALSE, TRUE),
+    ANIMCMD_END
+};
+
+static const union AnimCmd sSpriteAnim_ArrowLeft[] =
+{
+    ANIMCMD_FRAME(1, 0, FALSE, FALSE),
+    ANIMCMD_END
+};
+
+static const union AnimCmd sSpriteAnim_ArrowRight[] =
+{
+    ANIMCMD_FRAME(1, 0, TRUE, FALSE),
+    ANIMCMD_END
+};
+
+static const union AnimCmd *const sSpriteAnimTable_Arrow[DEX_ARROW_COUNT] =
+{
+    [DEX_ARROW_UP] = sSpriteAnim_ArrowUp,
+    [DEX_ARROW_DOWN] = sSpriteAnim_ArrowDown,
+    [DEX_ARROW_LEFT] = sSpriteAnim_ArrowLeft,
+    [DEX_ARROW_RIGHT] = sSpriteAnim_ArrowRight,
+};
+
+static const struct SpriteTemplate sSpriteTemplate_Arrow =
+{
+    .tileTag = TAG_DEX_ARROWS,
+    .paletteTag = TAG_DEX_SPRITE_PAL,
+    .oam = &sOamData_Arrow,
+    .anims = sSpriteAnimTable_Arrow,
+    .callback = SpriteCB_DexArrow,
+};
+
+static const struct
+{
+    u8 x;
+    u8 y;
+    s8 dirX;
+    s8 dirY;
+} sArrowInfo[DEX_ARROW_COUNT] =
+{
+    [DEX_ARROW_UP]    = {102, 4,   0, -1},
+    [DEX_ARROW_DOWN]  = {102, 24,  0,  1},
+    [DEX_ARROW_LEFT]  = {78,  14, -1,  0},
+    [DEX_ARROW_RIGHT] = {234, 14,  1,  0},
 };
 
 static const struct OamData sOamData_HabitatMarker =
@@ -1375,6 +1472,7 @@ static void LoadListSpriteGfx(void)
     LoadCompressedSpriteSheet(&sSpriteSheet_HoverBar);
     LoadCompressedSpriteSheet(&sSpriteSheet_ScrollThumb);
     LoadCompressedSpriteSheet(&sSpriteSheet_TypeIcons);
+    LoadCompressedSpriteSheet(&sSpriteSheet_Arrows);
     if (SWSH_POKEDEX_HABITAT_GLOWS)
     {
         LoadSpritePalette(&sSpritePalette_HabitatDot);
@@ -1447,6 +1545,84 @@ static void UpdateTypeIconVisibility(void)
     }
 }
 
+#define sArrow      data[0]
+#define sNudging    data[1]
+#define sTimer      data[2]
+#define sStep       data[3]
+#define sShown      data[4]
+
+static void CreateArrowSprites(void)
+{
+    for (u32 i = 0; i < DEX_ARROW_COUNT; i++)
+    {
+        u8 spriteId = CreateSprite(&sSpriteTemplate_Arrow, sArrowInfo[i].x, sArrowInfo[i].y, SUBPRIORITY_ARROW);
+
+        StartSpriteAnim(&gSprites[spriteId], i);
+        gSprites[spriteId].sArrow = i;
+        gSprites[spriteId].invisible = TRUE;
+        sPokedex->arrowSpriteIds[i] = spriteId;
+    }
+}
+
+static void NudgeArrow(enum DexArrow arrow)
+{
+    struct Sprite *sprite = &gSprites[sPokedex->arrowSpriteIds[arrow]];
+
+    sprite->x2 = 0;
+    sprite->y2 = 0;
+    sprite->sTimer = 0;
+    sprite->sStep = 0;
+    sprite->sNudging = TRUE;
+}
+
+static void SpriteCB_DexArrow(struct Sprite *sprite)
+{
+    bool32 onEntry = (sPokedex->bg1Page == DEX_PAGE_ENTRY);
+
+    if (sprite->sNudging && ++sprite->sTimer >= ARROW_NUDGE_FRAMES)
+    {
+        sprite->sTimer = 0;
+        if (sprite->sStep < ARROW_NUDGE_STEPS)
+        {
+            sprite->sStep++;
+            sprite->x2 += sArrowInfo[sprite->sArrow].dirX;
+            sprite->y2 += sArrowInfo[sprite->sArrow].dirY;
+        }
+        else
+        {
+            sprite->x2 = 0;
+            sprite->y2 = 0;
+            sprite->sNudging = FALSE;
+        }
+    }
+
+    if (sPokedex->entryArrows[sprite->sArrow])
+    {
+        sprite->sShown = TRUE;
+    }
+    else if (!sprite->sNudging)
+    {
+        sprite->sShown = FALSE;
+    }
+
+    if (sPokedex->entryArrowsFade)
+    {
+        sprite->oam.objMode = ST_OAM_OBJ_BLEND;
+        sprite->invisible = !(sprite->sShown && onEntry && sPokedex->bg1Alpha > 0);
+    }
+    else
+    {
+        sprite->oam.objMode = ST_OAM_OBJ_NORMAL;
+        sprite->invisible = !(sprite->sShown && onEntry);
+    }
+}
+
+#undef sArrow
+#undef sNudging
+#undef sTimer
+#undef sStep
+#undef sShown
+
 static void SetTypeIcons(enum Species species)
 {
     enum Type types[TYPE_ICON_COUNT] = {GetSpeciesType(species, 0), GetSpeciesType(species, 1)};
@@ -1473,10 +1649,15 @@ static void DestroyListSprites(void)
     {
         DestroySprite(&gSprites[sPokedex->typeIconSpriteIds[i]]);
     }
+    for (u32 i = 0; i < DEX_ARROW_COUNT; i++)
+    {
+        DestroySprite(&gSprites[sPokedex->arrowSpriteIds[i]]);
+    }
     FreeSpriteTilesByTag(TAG_DEX_CURSOR);
     FreeSpriteTilesByTag(TAG_DEX_HOVER_BAR);
     FreeSpriteTilesByTag(TAG_DEX_SCROLL_THUMB);
     FreeSpriteTilesByTag(TAG_DEX_TYPE_ICONS);
+    FreeSpriteTilesByTag(TAG_DEX_ARROWS);
     FreeSpriteTilesByTag(TAG_DEX_HABITAT_MARKER);
     FreeSpriteTilesByTag(TAG_DEX_HABITAT_CURSOR);
     FreeSpriteTilesByTag(TAG_DEX_HABITAT_DOT);
@@ -1489,13 +1670,145 @@ static void DestroyListSprites(void)
     ReleaseComfyAnim(sPokedex->popupAnimId);
 }
 
+struct DexForm
+{
+    enum Species species;
+    bool32 female;
+};
+
+static const u16 sBaseOnlyDexSpecies[] = {
+    SPECIES_UNOWN,
+    SPECIES_ARCEUS,
+    SPECIES_VIVILLON,
+    SPECIES_FURFROU,
+    SPECIES_SILVALLY,
+    SPECIES_ALCREMIE
+};
+
+static bool32 IsBaseOnlyDexSpecies(enum Species species)
+{
+    for (u32 i = 0; i < ARRAY_COUNT(sBaseOnlyDexSpecies); i++)
+    {
+        if (sBaseOnlyDexSpecies[i] == species)
+        {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static bool32 DoSpeciesLookSameInDex(enum Species a, enum Species b)
+{
+    return gSpeciesInfo[a].frontPic == gSpeciesInfo[b].frontPic
+        && gSpeciesInfo[a].palette == gSpeciesInfo[b].palette
+        && gSpeciesInfo[a].description == gSpeciesInfo[b].description;
+}
+
+static bool32 IsDexFormShown(const u16 *formTable, u32 formId)
+{
+    enum Species species = formTable[formId];
+
+    if (!IsSpeciesEnabled(species) || species == SPECIES_PICHU_SPIKY_EARED)
+    {
+        return FALSE;
+    }
+    if (species == SPECIES_GRENINJA_ASH && GetConfig(B_BATTLE_BOND) >= GEN_9)
+    {
+        return FALSE;
+    }
+    if (IsBaseOnlyDexSpecies(formTable[0]) && !gSpeciesInfo[species].isGigantamax)
+    {
+        return FALSE;
+    }
+    for (u32 i = 0; i < formId; i++)
+    {
+        if (DoSpeciesLookSameInDex(species, formTable[i]))
+        {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+static bool32 HasFemaleDexGfx(enum Species species)
+{
+#if P_GENDER_DIFFERENCES
+    return gSpeciesInfo[species].frontPicFemale != NULL || gSpeciesInfo[species].paletteFemale != NULL;
+#else
+    return FALSE;
+#endif
+}
+
+static bool32 IsMegaOrGigantamax(enum Species species)
+{
+    return gSpeciesInfo[species].isMegaEvolution || gSpeciesInfo[species].isGigantamax;
+}
+
+static void AddDexForm(enum Species species, u32 index, u32 *count, struct DexForm *form)
+{
+    u32 genders = HasFemaleDexGfx(species) ? 2 : 1;
+
+    if (index >= *count && index < *count + genders)
+    {
+        form->species = species;
+        form->female = index - *count;
+    }
+    *count += genders;
+}
+
+static u32 GetDexForms(enum Species base, u32 index, struct DexForm *form)
+{
+    const u16 *formTable = GetSpeciesFormTable(base);
+    u32 count = 0;
+
+    AddDexForm(base, index, &count, form);
+    if (formTable == NULL)
+    {
+        return count;
+    }
+
+    // Mega and Gigantamax forms come last
+    for (u32 wantMega = FALSE; wantMega <= TRUE; wantMega++)
+    {
+        for (u32 i = 1; formTable[i] != FORM_SPECIES_END; i++)
+        {
+            if (IsMegaOrGigantamax(formTable[i]) == wantMega && IsDexFormShown(formTable, i))
+            {
+                AddDexForm(formTable[i], index, &count, form);
+            }
+        }
+    }
+    return count;
+}
+
+static u32 GetDexFormCount(void)
+{
+    struct DexForm form;
+    u32 natNum = sPokedex->listNatNum[sPokedex->listCursor];
+
+    if (!GetSetPokedexFlag(natNum, FLAG_GET_CAUGHT))
+    {
+        return 1;
+    }
+    return GetDexForms(NationalPokedexNumToSpecies(natNum), 0, &form);
+}
+
 static void LoadDexForm(void)
 {
-    sPokedex->formSpecies = NationalPokedexNumToSpecies(sPokedex->listNatNum[sPokedex->listCursor]);
+    struct DexForm form;
+    u32 natNum = sPokedex->listNatNum[sPokedex->listCursor];
+
+    GetDexForms(NationalPokedexNumToSpecies(natNum), sPokedex->formIndices[natNum], &form);
+    sPokedex->formSpecies = form.species;
+    sPokedex->formFemale = form.female;
 }
 
 static u32 GetDexMonPersonality(enum Species species)
 {
+    if (sPokedex->formFemale)
+    {
+        return MON_FEMALE_PERSONALITY;
+    }
     if (species == SPECIES_UNOWN)
     {
         return gSaveBlock2Ptr->pokedex.unownPersonality;
@@ -1750,6 +2063,17 @@ static void MoveListCursor(s32 delta, bool32 allowWrap)
     sPokedex->monStale = TRUE;
 }
 
+static void StartEntryReprint(bool32 held)
+{
+    sPokedex->bg1PrintStep = 0;
+    sPokedex->bg1Stale = TRUE;
+    sPokedex->entryInPlace = held;
+    if (!held)
+    {
+        sPokedex->monStale = TRUE;
+    }
+}
+
 static void MoveEntryCursor(s32 delta, bool32 held)
 {
     if (held && sPokedex->bg1Stale)
@@ -1764,15 +2088,32 @@ static void MoveEntryCursor(s32 delta, bool32 held)
             SeekListTo(index);
             LoadDexForm();
             SlideListSprites();
-            sPokedex->bg1Stale = TRUE;
-            sPokedex->entryInPlace = held;
-            if (!held)
-            {
-                sPokedex->monStale = TRUE;
-            }
+            NudgeArrow(delta < 0 ? DEX_ARROW_UP : DEX_ARROW_DOWN);
+            StartEntryReprint(held);
             return;
         }
     }
+}
+
+static void MoveEntryForm(s32 delta, bool32 held)
+{
+    if (held && sPokedex->bg1Stale)
+    {
+        return;
+    }
+
+    s32 count = GetDexFormCount();
+    if (count < 2)
+    {
+        return;
+    }
+
+    u32 natNum = sPokedex->listNatNum[sPokedex->listCursor];
+
+    sPokedex->formIndices[natNum] = (sPokedex->formIndices[natNum] + count + delta) % count;
+    LoadDexForm();
+    NudgeArrow(delta < 0 ? DEX_ARROW_LEFT : DEX_ARROW_RIGHT);
+    StartEntryReprint(held);
 }
 
 static void PrintTopBar(void)
@@ -1825,16 +2166,23 @@ static void PrintEntryStats(enum Species species, bool32 caught)
     PrintDexText(WIN_ENTRY_STATS, FONT_SHORT_NARROW, ENTRY_HEIGHT_LABEL_X, ENTRY_STATS_ROW_Y, COLORID_ENTRY_LABEL, COMPOUND_STRING("Ht."));
     PrintDexText(WIN_ENTRY_STATS, FONT_SHORT_NARROW, ENTRY_WEIGHT_LABEL_X, ENTRY_STATS_ROW_Y, COLORID_ENTRY_LABEL, COMPOUND_STRING("Wt."));
 
-    if (caught)
+    if (caught && GetSpeciesHeight(species) != 0)
     {
         FormatHeight(gStringVar4, species);
         PrintEntryMeasurement(ENTRY_HEIGHT_X, ENTRY_HEIGHT_SPAN, gStringVar4);
+    }
+    else
+    {
+        PrintEntryMeasurement(ENTRY_HEIGHT_X, ENTRY_HEIGHT_SPAN, COMPOUND_STRING("??'?”"));
+    }
+
+    if (caught && GetSpeciesWeight(species) != 0)
+    {
         FormatWeight(gStringVar4, species);
         PrintEntryMeasurement(ENTRY_WEIGHT_X, ENTRY_WEIGHT_SPAN, gStringVar4);
     }
     else
     {
-        PrintEntryMeasurement(ENTRY_HEIGHT_X, ENTRY_HEIGHT_SPAN, COMPOUND_STRING("??'?”"));
         PrintEntryMeasurement(ENTRY_WEIGHT_X, ENTRY_WEIGHT_SPAN, COMPOUND_STRING("???{CLEAR 1}lb"));
     }
 }
@@ -2120,6 +2468,15 @@ static void UpdateMonFade(bool32 show)
     SetGpuReg(REG_OFFSET_BLDALPHA, BLDALPHA_BLEND(sPokedex->monAlpha, BLEND_MAX - sPokedex->monAlpha));
 }
 
+static void SetEntryArrows(void)
+{
+    sPokedex->entryHasForms = (GetDexFormCount() > 1);
+    sPokedex->entryArrows[DEX_ARROW_UP] = (sPokedex->listCursor > 0);
+    sPokedex->entryArrows[DEX_ARROW_DOWN] = (sPokedex->listCursor < sPokedex->listCount - 1);
+    sPokedex->entryArrows[DEX_ARROW_LEFT] = sPokedex->entryHasForms;
+    sPokedex->entryArrows[DEX_ARROW_RIGHT] = sPokedex->entryHasForms;
+}
+
 static void SetBg1PageWindows(enum DexPage page)
 {
     for (u32 i = sPageWindows[sPokedex->bg1Page].first; i < sPageWindows[sPokedex->bg1Page].end; i++)
@@ -2130,6 +2487,7 @@ static void SetBg1PageWindows(enum DexPage page)
     if (page == DEX_PAGE_ENTRY)
     {
         SetTypeIcons(sPokedex->formSpecies);
+        SetEntryArrows();
     }
 
     for (u32 i = sPageWindows[page].first; i < sPageWindows[page].end; i++)
@@ -3106,6 +3464,7 @@ static void SetPage(enum DexPage page)
         sPokedex->habitatReturnPage = sPokedex->page;
     }
     sPokedex->page = page;
+    sPokedex->entryArrowsFade = TRUE;
     sPokedex->bg1PrintStep = 0;
     sPokedex->promptStale = FALSE;
     if (page == DEX_PAGE_HABITAT)
@@ -3377,6 +3736,10 @@ static void Task_SwShPokedexInput(u8 taskId)
     }
     UpdateBg3Slide();
     frameFree = UpdatePageTransition(frameFree);
+    if (sPokedex->page == DEX_PAGE_ENTRY && sPokedex->bg1Page == DEX_PAGE_ENTRY && sPokedex->bg1Alpha == BLEND_MAX)
+    {
+        sPokedex->entryArrowsFade = FALSE;
+    }
     UpdateHabitat(frameFree);
     if (SWSH_POKEDEX_MON_IDLE_ANIMS)
     {
@@ -3443,6 +3806,14 @@ static void Task_SwShPokedexInput(u8 taskId)
             MoveEntryCursor(-1, !JOY_NEW(DPAD_UP));
         else if (JOY_REPEAT(DPAD_DOWN) && sPokedex->bg1Page == DEX_PAGE_ENTRY)
             MoveEntryCursor(1, !JOY_NEW(DPAD_DOWN));
+        else if (JOY_REPEAT(DPAD_LEFT) && sPokedex->bg1Page == DEX_PAGE_ENTRY)
+        {
+            MoveEntryForm(-1, !JOY_NEW(DPAD_LEFT));
+        }
+        else if (JOY_REPEAT(DPAD_RIGHT) && sPokedex->bg1Page == DEX_PAGE_ENTRY)
+        {
+            MoveEntryForm(1, !JOY_NEW(DPAD_RIGHT));
+        }
         else if (JOY_NEW(A_BUTTON))
             UpdateMonSprite();
         break;
@@ -3554,6 +3925,7 @@ void CB2_OpenPokedex_SwSh(void)
         LoadListSpriteGfx();
         CreateListSprites();
         CreateTypeIconSprites();
+        CreateArrowSprites();
         UpdateMonSprite();
         gMain.state++;
         break;
