@@ -260,7 +260,7 @@ STATIC_ASSERT(WIN_SORT_MENU_FRAME_BASE_TILE + WIN_SORT_MENU_FRAME_TILES <= WIN_P
 
 #define HABITAT_POPUP_HIDDEN_Y          (WIN_HABITAT_POPUP_HEIGHT * TILE_HEIGHT)
 #define HABITAT_POPUP_RIGHT_X           128
-#define HABITAT_POPUP_PERSISTENT        (SWSH_POKEDEX_ENCOUNTER_INFO_ALWAYS_ON && !SWSH_POKEDEX_ENCOUNTER_TYPE_ACTIVE_ONLY)
+#define HABITAT_POPUP_PERSISTENT        (SWSH_DEX_ENCOUNTER_INFO_ALWAYS_ON && !SWSH_DEX_ENCOUNTER_TYPE_ACTIVE_ONLY)
 #define HABITAT_POPUP_SLIDE_FRAMES      8
 #define HABITAT_POPUP_NAME_X            TILE_WIDTH
 #define HABITAT_POPUP_NAME_Y            TILE_HEIGHT
@@ -1473,7 +1473,7 @@ static void LoadListSpriteGfx(void)
     LoadCompressedSpriteSheet(&sSpriteSheet_ScrollThumb);
     LoadCompressedSpriteSheet(&sSpriteSheet_TypeIcons);
     LoadCompressedSpriteSheet(&sSpriteSheet_Arrows);
-    if (SWSH_POKEDEX_HABITAT_GLOWS)
+    if (SWSH_DEX_HABITAT_GLOWS)
     {
         LoadSpritePalette(&sSpritePalette_HabitatDot);
         LoadCompressedSpriteSheet(&sSpriteSheet_HabitatDot);
@@ -1704,6 +1704,41 @@ static bool32 DoSpeciesLookSameInDex(enum Species a, enum Species b)
         && gSpeciesInfo[a].description == gSpeciesInfo[b].description;
 }
 
+static bool32 IsDexFormGroupShown(enum Species base, enum Species species)
+{
+    const struct SpeciesInfo *info = &gSpeciesInfo[species];
+
+    if (info->isMegaEvolution || info->isPrimalReversion)
+    {
+        return SWSH_DEX_FORMS_MEGA;
+    }
+    if (info->isGigantamax)
+    {
+        return SWSH_DEX_FORMS_GMAX;
+    }
+    if (info->isTeraForm)
+    {
+        return SWSH_DEX_FORMS_TERA;
+    }
+    if (info->isAlolanForm || info->isGalarianForm || info->isHisuianForm || info->isPaldeanForm)
+    {
+        return SWSH_DEX_FORMS_REGIONAL;
+    }
+    if (gFusionTablePointers[species] != NULL || info->isUltraBurst)
+    {
+        return SWSH_DEX_FORMS_FUSION;
+    }
+    if (base == SPECIES_PIKACHU)
+    {
+        return SWSH_DEX_FORMS_PIKACHU;
+    }
+    if (gSpeciesInfo[base].genderRatio == MON_MALE && info->genderRatio == MON_FEMALE)
+    {
+        return SWSH_DEX_FORMS_GENDER;
+    }
+    return SWSH_DEX_FORMS_OTHER;
+}
+
 static bool32 IsDexFormShown(const u16 *formTable, u32 formId)
 {
     enum Species species = formTable[formId];
@@ -1720,6 +1755,10 @@ static bool32 IsDexFormShown(const u16 *formTable, u32 formId)
     {
         return FALSE;
     }
+    if (!IsDexFormGroupShown(formTable[0], species))
+    {
+        return FALSE;
+    }
     for (u32 i = 0; i < formId; i++)
     {
         if (DoSpeciesLookSameInDex(species, formTable[i]))
@@ -1733,6 +1772,10 @@ static bool32 IsDexFormShown(const u16 *formTable, u32 formId)
 static bool32 HasFemaleDexGfx(enum Species species)
 {
 #if P_GENDER_DIFFERENCES
+    if (!SWSH_DEX_FORMS_GENDER)
+    {
+        return FALSE;
+    }
     return gSpeciesInfo[species].frontPicFemale != NULL || gSpeciesInfo[species].paletteFemale != NULL;
 #else
     return FALSE;
@@ -1762,7 +1805,7 @@ static u32 GetDexForms(enum Species base, u32 index, struct DexForm *form)
     u32 count = 0;
 
     AddDexForm(base, index, &count, form);
-    if (formTable == NULL)
+    if (!SWSH_DEX_FORMS || formTable == NULL)
     {
         return count;
     }
@@ -1843,7 +1886,7 @@ static void DestroyMonSprite(void)
 
     StopPokemonAnimationDelayTask();
     DestroySpriteAndFreeResources(&gSprites[sPokedex->monSpriteId]);
-    if (SWSH_POKEDEX_MON_SHADOW)
+    if (SWSH_DEX_MON_SHADOW)
     {
         DestroyMonShadowSprite(sPokedex->monShadowSpriteId);
     }
@@ -1891,7 +1934,7 @@ static void UpdateMonSprite(void)
     gSprites[sPokedex->monSpriteId].callback = SpriteCB_DexMon;
     gSprites[sPokedex->monSpriteId].oam.priority = MON_SPRITE_PRIORITY;
     gSprites[sPokedex->monSpriteId].invisible = (sPokedex->monAlpha == 0);
-    if (SWSH_POKEDEX_MON_SHADOW)
+    if (SWSH_DEX_MON_SHADOW)
     {
         sPokedex->monShadowSpriteId = CreateMonShadowSprite(sPokedex->monSpriteId, FALSE);
     }
@@ -1911,7 +1954,7 @@ static void RunMonIdleTimer(void)
         sPokedex->monAnimTimer++;
     }
 
-    if (sPokedex->monAnimTimer > SWSH_POKEDEX_MON_IDLE_ANIMS_FRAMES)
+    if (sPokedex->monAnimTimer > SWSH_DEX_MON_IDLE_ANIMS_FRAMES)
     {
         for (u32 i = 1; i < ARRAY_COUNT(mon->data); i++)
             mon->data[i] = 0;
@@ -3006,7 +3049,7 @@ static void CreateHabitatMarkers(void)
         }
     }
 
-    if (SWSH_POKEDEX_HABITAT_GLOWS && sPokedex->habitatView == HABITAT_VIEW_ROUTES)
+    if (SWSH_DEX_HABITAT_GLOWS && sPokedex->habitatView == HABITAT_VIEW_ROUTES)
     {
         for (u32 i = 0; i < sPokedex->habitatMarkerCount; i++)
         {
@@ -3022,7 +3065,7 @@ static void CreateHabitatMarkers(void)
     {
         struct HabitatMarker *marker = &sPokedex->habitatMarkers[i];
 
-        marker->spriteId = CreateSprite(SWSH_POKEDEX_HABITAT_GLOWS ? &sSpriteTemplate_HabitatDot : &sSpriteTemplate_HabitatMarker,
+        marker->spriteId = CreateSprite(SWSH_DEX_HABITAT_GLOWS ? &sSpriteTemplate_HabitatDot : &sSpriteTemplate_HabitatMarker,
                                         marker->anchorX, marker->anchorY - HABITAT_MARKER_SIZE / 2, SUBPRIORITY_HABITAT_MARKER);
         if (marker->spriteId == MAX_SPRITES)
         {
@@ -3031,7 +3074,7 @@ static void CreateHabitatMarkers(void)
         }
     }
 
-    if (SWSH_POKEDEX_HABITAT_GLOWS)
+    if (SWSH_DEX_HABITAT_GLOWS)
     {
         ShowHabitatGlow();
     }
@@ -3144,7 +3187,7 @@ static void DestroyHabitatCursor(void)
 
 static u32 GetHabitatHoverMapSec(void)
 {
-    if (SWSH_POKEDEX_HABITAT_GLOWS && sPokedex->habitatView == HABITAT_VIEW_ROUTES)
+    if (SWSH_DEX_HABITAT_GLOWS && sPokedex->habitatView == HABITAT_VIEW_ROUTES)
     {
         u32 mapSec = GetRegionMapSecIdAt(GetHabitatCursorX() / TILE_WIDTH, GetHabitatCursorY() / TILE_HEIGHT);
 
@@ -3185,7 +3228,7 @@ static bool32 IsHabitatPopupCovering(u32 mapSec, bool32 right)
     s32 fpLeft = right ? HABITAT_POPUP_RIGHT_X : 0;
     s32 fpRight = right ? DISPLAY_WIDTH : WIN_HABITAT_POPUP_WIDTH * TILE_WIDTH;
 
-    if (SWSH_POKEDEX_HABITAT_GLOWS || mapSec == MAPSEC_NONE)
+    if (SWSH_DEX_HABITAT_GLOWS || mapSec == MAPSEC_NONE)
     {
         boxX = GetHabitatCursorX() + HABITAT_CURSOR_OFFSET_X - HABITAT_CURSOR_SIZE / 2;
         boxY = GetHabitatCursorY() + HABITAT_CURSOR_OFFSET_Y - HABITAT_CURSOR_BOB_RANGE - HABITAT_CURSOR_SIZE / 2;
@@ -3226,7 +3269,7 @@ static void DrawHabitatPopup(u32 mapSec)
     {
         u32 count = HABITAT_ENCOUNTER_TYPE_COUNT;
 
-        if (SWSH_POKEDEX_ENCOUNTER_TYPE_ACTIVE_ONLY)
+        if (SWSH_DEX_ENCOUNTER_TYPE_ACTIVE_ONLY)
         {
             count = 0;
             for (u32 i = 0; i < HABITAT_ENCOUNTER_TYPE_COUNT; i++)
@@ -3242,7 +3285,7 @@ static void DrawHabitatPopup(u32 mapSec)
         {
             bool32 active = (flags & (1 << i)) != 0;
 
-            if (SWSH_POKEDEX_ENCOUNTER_TYPE_ACTIVE_ONLY && !active)
+            if (SWSH_DEX_ENCOUNTER_TYPE_ACTIVE_ONLY && !active)
             {
                 continue;
             }
@@ -3404,7 +3447,7 @@ static void PrintPrompt(void)
     FillWindowPixelBuffer(WIN_PROMPT, PIXEL_FILL(0));
     if (sPokedex->page == DEX_PAGE_LIST)
     {
-        if (SWSH_POKEDEX_HABITAT_ACCESS_FROM_LIST)
+        if (SWSH_DEX_HABITAT_ACCESS_FROM_LIST)
         {
             str = COMPOUND_STRING("{A_BUTTON} Details{CLEAR 6}{SELECT_BUTTON} Sort{CLEAR 6}{START_BUTTON} Habitat{CLEAR 6}{R_BUTTON} Evaluate");
         }
@@ -3429,7 +3472,7 @@ static void PrintPrompt(void)
     {
         u8 *end = gStringVar4;
 
-        if (SWSH_POKEDEX_ENCOUNTER_TIME && HabitatViewHasLocations(sPokedex->habitatView))
+        if (SWSH_DEX_ENCOUNTER_TIME && HabitatViewHasLocations(sPokedex->habitatView))
         {
             if (sPokedex->habitatMode == HABITAT_MODE_TYPES)
             {
@@ -3754,7 +3797,7 @@ static void Task_SwShPokedexInput(u8 taskId)
         sPokedex->entryArrowsFade = FALSE;
     }
     UpdateHabitat(frameFree);
-    if (SWSH_POKEDEX_MON_IDLE_ANIMS)
+    if (SWSH_DEX_MON_IDLE_ANIMS)
     {
         RunMonIdleTimer();
     }
@@ -3782,7 +3825,7 @@ static void Task_SwShPokedexInput(u8 taskId)
             BeginNormalPaletteFade(PALETTES_ALL, 0, 0, 16, RGB_BLACK);
             gTasks[taskId].func = Task_ExitSwShPokedex;
         }
-        else if (SWSH_POKEDEX_HABITAT_ACCESS_FROM_LIST && JOY_NEW(START_BUTTON))
+        else if (SWSH_DEX_HABITAT_ACCESS_FROM_LIST && JOY_NEW(START_BUTTON))
         {
             if (IsListIndexSeen(sPokedex->listCursor))
             {
@@ -3847,7 +3890,7 @@ static void Task_SwShPokedexInput(u8 taskId)
                 sPokedex->habitatStep = HABITAT_STEP_MARKERS;
             }
         }
-        else if (SWSH_POKEDEX_ENCOUNTER_TIME
+        else if (SWSH_DEX_ENCOUNTER_TIME
               && JOY_NEW(L_BUTTON)
               && sPokedex->habitatStep == HABITAT_STEP_READY
               && sPokedex->habitatCursorShown)
@@ -3900,7 +3943,7 @@ void CB2_OpenPokedex_SwSh(void)
         ResetAllBgsCoordinates();
         ResetTempTileDataBuffers();
         DecompressAndCopyTileDataToVram(3, sSwShPokedex_Gfx, 0, 0, 0);
-        if (SWSH_POKEDEX_HABITAT_GLOWS)
+        if (SWSH_DEX_HABITAT_GLOWS)
         {
             DecompressAndCopyTileDataToVram(2, sHabitatGlow_Gfx, 0, HABITAT_GLOW_BASE_TILE, 0);
         }
@@ -3944,7 +3987,7 @@ void CB2_OpenPokedex_SwSh(void)
         break;
     case 5:
         LoadPalette(sSwShPokedex_Pal, BG_PLTT_ID(0), DEX_PAL_BANK_COUNT * PLTT_SIZE_4BPP);
-        if (SWSH_POKEDEX_HABITAT_GLOWS)
+        if (SWSH_DEX_HABITAT_GLOWS)
         {
             LoadPalette(sHabitatGlow_Pal, BG_PLTT_ID(HABITAT_GLOW_PAL_NUM), PLTT_SIZE_4BPP);
         }
