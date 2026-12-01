@@ -433,6 +433,7 @@ struct SwShPokedex
     u8 spriteAlpha;
     u8 monAlpha;
     bool8 monStale;
+    bool8 monAnimPending;
     u8 bg2Page;
     u8 bg2Alpha;
     u8 bg3White;
@@ -1896,6 +1897,7 @@ static void DestroyMonSprite(void)
 #define sSpecies    data[0]
 #define sDontFlip   data[1]
 #define sPlayCry    data[2]
+#define sSkipAnim   data[3]
 
 static void SpriteCB_DexMon(struct Sprite *sprite)
 {
@@ -1906,6 +1908,11 @@ static void SpriteCB_DexMon(struct Sprite *sprite)
             StopCryAndClearCrySongs();
             PlayCry_Normal(sprite->sSpecies, 0);
             sprite->sPlayCry = FALSE;
+        }
+        if (sprite->sSkipAnim)
+        {
+            sprite->callback = SpriteCallbackDummy;
+            return;
         }
         sprite->sDontFlip = TRUE;
         PokemonSummaryDoMonAnimation(sprite, sprite->sSpecies, FALSE);
@@ -1931,6 +1938,7 @@ static void UpdateMonSprite(void)
     FreeSpriteOamMatrix(&gSprites[sPokedex->monSpriteId]);
     gSprites[sPokedex->monSpriteId].sSpecies = species;
     gSprites[sPokedex->monSpriteId].sPlayCry = TRUE;
+    gSprites[sPokedex->monSpriteId].sSkipAnim = !sPokedex->monAnimPending;
     gSprites[sPokedex->monSpriteId].callback = SpriteCB_DexMon;
     gSprites[sPokedex->monSpriteId].oam.priority = MON_SPRITE_PRIORITY;
     gSprites[sPokedex->monSpriteId].invisible = (sPokedex->monAlpha == 0);
@@ -1939,6 +1947,7 @@ static void UpdateMonSprite(void)
         sPokedex->monShadowSpriteId = CreateMonShadowSprite(sPokedex->monSpriteId, FALSE);
     }
     sPokedex->monAnimTimer = 0;
+    sPokedex->monAnimPending = FALSE;
 }
 
 static void RunMonIdleTimer(void)
@@ -1967,6 +1976,7 @@ static void RunMonIdleTimer(void)
 #undef sSpecies
 #undef sDontFlip
 #undef sPlayCry
+#undef sSkipAnim
 
 static u32 GetSlideDuration(void)
 {
@@ -2104,6 +2114,7 @@ static void MoveListCursor(s32 delta, bool32 allowWrap)
     CopyWindowToVram(WIN_LIST, COPYWIN_GFX);
     SlideListSprites();
     sPokedex->monStale = TRUE;
+    sPokedex->monAnimPending = TRUE;
 }
 
 static void StartEntryReprint(bool32 held)
@@ -2132,6 +2143,7 @@ static void MoveEntryCursor(s32 delta, bool32 held)
             LoadDexForm();
             SlideListSprites();
             NudgeArrow(delta < 0 ? DEX_ARROW_UP : DEX_ARROW_DOWN);
+            sPokedex->monAnimPending = TRUE;
             StartEntryReprint(held);
             return;
         }
@@ -3746,6 +3758,7 @@ static void ApplySortRow(u32 row)
     if (sPokedex->listNatNum[sPokedex->listCursor] != oldNatNum)
     {
         sPokedex->monStale = TRUE;
+        sPokedex->monAnimPending = TRUE;
     }
 }
 
@@ -3871,7 +3884,13 @@ static void Task_SwShPokedexInput(u8 taskId)
             MoveEntryForm(1, !JOY_NEW(DPAD_RIGHT));
         }
         else if (JOY_NEW(A_BUTTON))
-            UpdateMonSprite();
+        {
+            sPokedex->monAnimPending = TRUE;
+            if (!sPokedex->entryInPlace || IsBg1PagePrinted(DEX_PAGE_ENTRY))
+            {
+                UpdateMonSprite();
+            }
+        }
         break;
     case DEX_PAGE_HABITAT:
         if (JOY_NEW(B_BUTTON))
@@ -3982,6 +4001,7 @@ void CB2_OpenPokedex_SwSh(void)
         CreateListSprites();
         CreateTypeIconSprites();
         CreateArrowSprites();
+        sPokedex->monAnimPending = TRUE;
         UpdateMonSprite();
         gMain.state++;
         break;
