@@ -144,13 +144,9 @@ STATIC_ASSERT(WIN_SORT_MENU_FRAME_BASE_TILE + WIN_SORT_MENU_FRAME_TILES <= WIN_P
 #define ENTRY_BALL_X            140
 #define ENTRY_BALL_Y            6
 #define ENTRY_CATEGORY_Y        1
-#define ENTRY_STATS_LABEL_Y     1
 #define ENTRY_STATS_ROW_Y       19
-#define ENTRY_TYPE_X            6
-#define ENTRY_HEIGHT_LABEL_X    10
 #define ENTRY_HEIGHT_X          33
 #define ENTRY_HEIGHT_SPAN       29
-#define ENTRY_WEIGHT_LABEL_X    71
 #define ENTRY_WEIGHT_X          91
 #define ENTRY_WEIGHT_SPAN       42
 #define ENTRY_FEET_DIGITS       3
@@ -218,6 +214,7 @@ STATIC_ASSERT(WIN_SORT_MENU_FRAME_BASE_TILE + WIN_SORT_MENU_FRAME_TILES <= WIN_P
 #define FORM_ICON_X             208
 #define FORM_ICON_Y             14
 #define FORM_ICON_PRIORITY      1
+#define ENTRY_PERSIST_FORM_ICON (1 << TYPE_ICON_COUNT)
 #define FORM_ICON_WIDTH         16
 #define FORM_ICON_HEIGHT        16
 #define FORM_ICON_TILES         ((FORM_ICON_WIDTH * FORM_ICON_HEIGHT) / (TILE_WIDTH * TILE_HEIGHT))
@@ -450,6 +447,8 @@ struct SwShPokedex
     u8 bg1Page;
     bool8 bg1Stale;
     bool8 entryInPlace;
+    bool8 entryKeepStatic;
+    u8 entryPersistMask;
     bool8 listStale;
     u8 bg1PrintStep;
     u8 spriteAlpha;
@@ -688,7 +687,7 @@ static const struct WindowTemplate sWindowTemplates[] =
     },
     [WIN_ENTRY_HEADER] =
     {
-        .bg = 1,
+        .bg = 0,
         .tilemapLeft = 10,
         .tilemapTop = 0,
         .width = WIN_ENTRY_HEADER_WIDTH,
@@ -698,7 +697,7 @@ static const struct WindowTemplate sWindowTemplates[] =
     },
     [WIN_ENTRY_CATEGORY] =
     {
-        .bg = 1,
+        .bg = 0,
         .tilemapLeft = 13,
         .tilemapTop = 3,
         .width = WIN_ENTRY_CATEGORY_WIDTH,
@@ -1596,9 +1595,59 @@ static void UpdateTypeIconVisibility(void)
 {
     for (u32 i = 0; i < TYPE_ICON_COUNT; i++)
     {
-        gSprites[sPokedex->typeIconSpriteIds[i]].invisible = !(sPokedex->bg1Page == DEX_PAGE_ENTRY && sPokedex->bg1Alpha > 0 && i < sPokedex->typeIconCount);
+        bool32 shown = (sPokedex->bg1Alpha > 0 || (sPokedex->entryPersistMask & (1 << i)));
+
+        gSprites[sPokedex->typeIconSpriteIds[i]].invisible = !(sPokedex->bg1Page == DEX_PAGE_ENTRY && shown && i < sPokedex->typeIconCount);
     }
-    gSprites[sPokedex->formIconSpriteId].invisible = !(sPokedex->bg1Page == DEX_PAGE_ENTRY && sPokedex->bg1Alpha > 0 && sPokedex->formIcon != DEX_FORM_ICON_NONE);
+    gSprites[sPokedex->formIconSpriteId].invisible = !(sPokedex->bg1Page == DEX_PAGE_ENTRY && (sPokedex->bg1Alpha > 0 || (sPokedex->entryPersistMask & ENTRY_PERSIST_FORM_ICON))
+                                                       && sPokedex->formIcon != DEX_FORM_ICON_NONE);
+}
+
+static void SetEntryPersistMask(u32 mask)
+{
+    sPokedex->entryPersistMask = mask;
+    for (u32 i = 0; i < TYPE_ICON_COUNT; i++)
+    {
+        gSprites[sPokedex->typeIconSpriteIds[i]].oam.objMode = (mask & (1 << i)) ? ST_OAM_OBJ_NORMAL : ST_OAM_OBJ_BLEND;
+    }
+    gSprites[sPokedex->formIconSpriteId].oam.objMode = (mask & ENTRY_PERSIST_FORM_ICON) ? ST_OAM_OBJ_NORMAL : ST_OAM_OBJ_BLEND;
+    UpdateTypeIconVisibility();
+}
+
+static void SetBg0PageWindows(bool32 show)
+{
+    bool32 changed = FALSE;
+
+    for (u32 i = sPageWindows[sPokedex->bg1Page].first; i < sPageWindows[sPokedex->bg1Page].end; i++)
+    {
+        if (sWindowTemplates[i].bg == 0)
+        {
+            if (show)
+            {
+                PutWindowTilemap(i);
+            }
+            else
+            {
+                ClearWindowTilemap(i);
+            }
+            changed = TRUE;
+        }
+    }
+
+    if (changed)
+    {
+        CopyBgTilemapBufferToVram(0);
+    }
+}
+
+static void ClearEntryKeepStatic(void)
+{
+    if (sPokedex->entryKeepStatic && sPokedex->bg1Alpha == 0)
+    {
+        SetBg0PageWindows(FALSE);
+    }
+    sPokedex->entryKeepStatic = FALSE;
+    SetEntryPersistMask(0);
 }
 
 #define sArrow      data[0]
@@ -2265,6 +2314,7 @@ static void MoveEntryCursor(s32 delta, bool32 held)
     {
         if (IsListIndexSeen(index))
         {
+            ClearEntryKeepStatic();
             SeekListTo(index);
             LoadDexForm();
             SlideListSprites();
@@ -2290,9 +2340,52 @@ static void MoveEntryForm(s32 delta, bool32 held)
     }
 
     u32 natNum = sPokedex->listNatNum[sPokedex->listCursor];
+    enum Species oldSpecies = sPokedex->formSpecies;
 
     sPokedex->formIndices[natNum] = (sPokedex->formIndices[natNum] + count + delta) % count;
     LoadDexForm();
+    if (held)
+    {
+        ClearEntryKeepStatic();
+    }
+    else
+    {
+        bool32 categoryChanged = FALSE;
+        bool32 idle = (sPokedex->bg1Alpha == BLEND_MAX && !sPokedex->bg1Stale);
+        u32 mask = 0;
+        u32 newCount = (GetSpeciesType(sPokedex->formSpecies, 0) == GetSpeciesType(sPokedex->formSpecies, 1)) ? 1 : TYPE_ICON_COUNT;
+        enum DexFormIcon newIcon = GetDexFormIcon();
+
+        if (GetSetPokedexFlag(natNum, FLAG_GET_CAUGHT))
+        {
+            categoryChanged = StringCompare(GetSpeciesCategory(oldSpecies), GetSpeciesCategory(sPokedex->formSpecies)) != 0;
+        }
+        for (u32 i = 0; i < min(newCount, sPokedex->typeIconCount); i++)
+        {
+            if (GetSpeciesType(oldSpecies, i) == GetSpeciesType(sPokedex->formSpecies, i))
+            {
+                mask |= 1 << i;
+            }
+        }
+        if (newIcon == sPokedex->formIcon && newIcon != DEX_FORM_ICON_NONE)
+        {
+            mask |= ENTRY_PERSIST_FORM_ICON;
+        }
+        if (!idle)
+        {
+            mask &= sPokedex->entryPersistMask;
+        }
+
+        if (!categoryChanged && (idle || sPokedex->entryKeepStatic))
+        {
+            sPokedex->entryKeepStatic = TRUE;
+        }
+        else
+        {
+            ClearEntryKeepStatic();
+        }
+        SetEntryPersistMask(mask);
+    }
     NudgeArrow(delta < 0 ? DEX_ARROW_LEFT : DEX_ARROW_RIGHT);
     StartEntryReprint(held);
 }
@@ -2343,10 +2436,6 @@ static void PrintEntryMeasurement(u32 x, u32 span, const u8 *str)
 
 static void PrintEntryStats(enum Species species, bool32 caught)
 {
-    PrintDexText(WIN_ENTRY_STATS, FONT_SHORT_NARROW, ENTRY_TYPE_X, ENTRY_STATS_LABEL_Y, COLORID_ENTRY_LABEL, COMPOUND_STRING("Type"));
-    PrintDexText(WIN_ENTRY_STATS, FONT_SHORT_NARROW, ENTRY_HEIGHT_LABEL_X, ENTRY_STATS_ROW_Y, COLORID_ENTRY_LABEL, COMPOUND_STRING("Ht."));
-    PrintDexText(WIN_ENTRY_STATS, FONT_SHORT_NARROW, ENTRY_WEIGHT_LABEL_X, ENTRY_STATS_ROW_Y, COLORID_ENTRY_LABEL, COMPOUND_STRING("Wt."));
-
     if (caught && GetSpeciesHeight(species) != 0)
     {
         FormatHeight(gStringVar4, species);
@@ -2408,6 +2497,11 @@ static u32 GetEntryDescriptionLines(void)
     return lines;
 }
 
+static bool32 IsEntryStaticWindow(u32 windowId)
+{
+    return sPokedex->entryKeepStatic && sWindowTemplates[windowId].bg == 0;
+}
+
 static void PrintEntryPageStep(u32 step)
 {
     u32 natNum = sPokedex->listNatNum[sPokedex->listCursor];
@@ -2422,13 +2516,19 @@ static void PrintEntryPageStep(u32 step)
 
         for (u32 i = sPageWindows[DEX_PAGE_ENTRY].first; i < sPageWindows[DEX_PAGE_ENTRY].end; i++)
         {
-            FillWindowPixelBuffer(i, PIXEL_FILL(0));
+            if (!IsEntryStaticWindow(i))
+            {
+                FillWindowPixelBuffer(i, PIXEL_FILL(0));
+            }
         }
 
-        PrintDexNumber(WIN_ENTRY_HEADER, ENTRY_INDEX_X, ENTRY_TEXT_Y, COLORID_ENTRY_INDEX, natNum);
-        PrintDexText(WIN_ENTRY_HEADER, GetFontIdToFit(name, FONT_NARROW, 0, ENTRY_NAME_FIT_WIDTH), ENTRY_NAME_X, ENTRY_TEXT_Y, COLORID_ENTRY_NAME, name);
-        BlitCaughtBall(WIN_ENTRY_HEADER, caught ? BALL_CAUGHT_HOVER : BALL_SEEN_HOVER, ENTRY_BALL_X, ENTRY_BALL_Y);
-        PrintEntryCategory(species, caught);
+        if (!sPokedex->entryKeepStatic)
+        {
+            PrintDexNumber(WIN_ENTRY_HEADER, ENTRY_INDEX_X, ENTRY_TEXT_Y, COLORID_ENTRY_INDEX, natNum);
+            PrintDexText(WIN_ENTRY_HEADER, GetFontIdToFit(name, FONT_NARROW, 0, ENTRY_NAME_FIT_WIDTH), ENTRY_NAME_X, ENTRY_TEXT_Y, COLORID_ENTRY_NAME, name);
+            BlitCaughtBall(WIN_ENTRY_HEADER, caught ? BALL_CAUGHT_HOVER : BALL_SEEN_HOVER, ENTRY_BALL_X, ENTRY_BALL_Y);
+            PrintEntryCategory(species, caught);
+        }
         break;
     }
     case ENTRY_PRINT_STATS:
@@ -2586,14 +2686,23 @@ static void UpdateBg3Whiteout(bool32 wantHabitat)
 
 static void UpdateBg1Fade(bool32 show)
 {
-    ClearGpuRegBits(REG_OFFSET_DISPCNT, DISPCNT_WIN0_ON | DISPCNT_WIN1_ON);
+    ClearGpuRegBits(REG_OFFSET_DISPCNT, DISPCNT_WIN0_ON);
+    SetGpuRegBits(REG_OFFSET_DISPCNT, DISPCNT_WIN1_ON);
     if (show && sPokedex->bg1Alpha < BLEND_MAX)
     {
         if (sPokedex->bg1Alpha == 0)
         {
             ShowBg(1);
+            if (!sPokedex->entryKeepStatic)
+            {
+                SetBg0PageWindows(TRUE);
+            }
         }
         sPokedex->bg1Alpha += min(LIST_FADE_STEP, BLEND_MAX - sPokedex->bg1Alpha);
+        if (sPokedex->bg1Alpha == BLEND_MAX)
+        {
+            ClearEntryKeepStatic();
+        }
     }
     else if (!show)
     {
@@ -2603,11 +2712,17 @@ static void UpdateBg1Fade(bool32 show)
             ChangeBgX(1, 0, BG_COORD_SET);
             ChangeBgY(1, 0, BG_COORD_SET);
             HideBg(1);
+            if (!sPokedex->entryKeepStatic)
+            {
+                SetBg0PageWindows(FALSE);
+            }
         }
     }
 
     UpdateTypeIconVisibility();
-    SetGpuReg(REG_OFFSET_BLDCNT, BLDCNT_TGT1_BG1 | BLDCNT_EFFECT_BLEND | BLDCNT_TGT2_BG2 | BLDCNT_TGT2_BG3 | BLDCNT_TGT2_OBJ | BLDCNT_TGT2_BD);
+    SetGpuReg(REG_OFFSET_BLDCNT, BLDCNT_TGT1_BG1 | (sPokedex->entryKeepStatic ? 0 : BLDCNT_TGT1_BG0)
+                               | BLDCNT_EFFECT_BLEND
+                               | BLDCNT_TGT2_BG2 | BLDCNT_TGT2_BG3 | BLDCNT_TGT2_OBJ | BLDCNT_TGT2_BD);
     SetGpuReg(REG_OFFSET_BLDALPHA, BLDALPHA_BLEND(sPokedex->bg1Alpha, BLEND_MAX - sPokedex->bg1Alpha));
 }
 
@@ -2667,7 +2782,10 @@ static void SetBg1PageWindows(enum DexPage page)
 {
     for (u32 i = sPageWindows[sPokedex->bg1Page].first; i < sPageWindows[sPokedex->bg1Page].end; i++)
     {
-        ClearWindowTilemap(i);
+        if (sWindowTemplates[i].bg != 0)
+        {
+            ClearWindowTilemap(i);
+        }
     }
 
     if (page == DEX_PAGE_ENTRY)
@@ -2679,8 +2797,14 @@ static void SetBg1PageWindows(enum DexPage page)
 
     for (u32 i = sPageWindows[page].first; i < sPageWindows[page].end; i++)
     {
-        PutWindowTilemap(i);
-        CopyWindowToVram(i, COPYWIN_GFX);
+        if (sWindowTemplates[i].bg != 0)
+        {
+            PutWindowTilemap(i);
+        }
+        if (!IsEntryStaticWindow(i))
+        {
+            CopyWindowToVram(i, COPYWIN_GFX);
+        }
     }
 
     CopyBgTilemapBufferToVram(1);
@@ -3653,6 +3777,7 @@ static void SetPage(enum DexPage page)
         sPokedex->monStale = TRUE;
     }
     sPokedex->entryInPlace = FALSE;
+    ClearEntryKeepStatic();
     sPokedex->listStale = FALSE;
     if (page == DEX_PAGE_HABITAT)
     {
