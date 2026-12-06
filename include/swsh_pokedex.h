@@ -15,11 +15,11 @@
 
 #define SWSH_DEX_FORMS                      (SWSH_POKEDEX && TRUE)          // shows alternate forms (gender, mega, gmax, regionals, etc.)
 #define SWSH_DEX_FORMS_GENDER               (SWSH_DEX_FORMS && TRUE)        // shows male/female forms (defaults to male if FALSE)
-#define SWSH_DEX_FORMS_REGIONAL             (SWSH_DEX_FORMS && FALSE)       // shows regional variants
-#define SWSH_DEX_FORMS_FUSION               (SWSH_DEX_FORMS && FALSE)       // shows fusions (Kyurem, Necrozma, and Calyrex) and Necrozma ultra burst
-#define SWSH_DEX_FORMS_MEGA                 (SWSH_DEX_FORMS && FALSE)       // shows mega and primal forms
+#define SWSH_DEX_FORMS_REGIONAL             (SWSH_DEX_FORMS && TRUE)        // shows regional variants
+#define SWSH_DEX_FORMS_FUSION               (SWSH_DEX_FORMS && TRUE)        // shows fusions (Kyurem, Necrozma, and Calyrex) and Necrozma ultra burst
+#define SWSH_DEX_FORMS_MEGA                 (SWSH_DEX_FORMS && TRUE)        // shows mega and primal forms
 #define SWSH_DEX_FORMS_GMAX                 (SWSH_DEX_FORMS && TRUE)        // shows gigantamax forms
-#define SWSH_DEX_FORMS_TERA                 (SWSH_DEX_FORMS && FALSE)       // shows tera forms (Ogerpon and Terapagos)
+#define SWSH_DEX_FORMS_TERA                 (SWSH_DEX_FORMS && TRUE)        // shows tera forms (Ogerpon and Terapagos)
 #define SWSH_DEX_FORMS_PIKACHU              (SWSH_DEX_FORMS && FALSE)       // shows cosplay and cap Pikachu
 #define SWSH_DEX_FORMS_OTHER                (SWSH_DEX_FORMS && TRUE)        // shows all other forms (Rotom, Deoxys, Castform, etc.), except those of sBaseOnlyDexSpecies
 
