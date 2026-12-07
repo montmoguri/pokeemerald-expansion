@@ -1601,12 +1601,13 @@ static void UpdatePartyMoveWindows(u8 slot)
         return;
 
     struct Pokemon *mon = GetPartyMonFromPartyMenuId(slot);
+    bool32 isEgg = GetMonData(mon, MON_DATA_IS_EGG);
     enum Move moves[MAX_MON_MOVES];
     u8 pps[MAX_MON_MOVES];
     u8 ppBonuses = GetMonData(mon, MON_DATA_PP_BONUSES);
     for (m = 0; m < MAX_MON_MOVES; m++)
     {
-        moves[m] = GetMonData(mon, MON_DATA_MOVE1 + m);
+        moves[m] = isEgg ? MOVE_NONE : GetMonData(mon, MON_DATA_MOVE1 + m);
         pps[m]   = GetMonData(mon, MON_DATA_PP1 + m);
     }
 
@@ -1638,12 +1639,19 @@ static void DisplayPartyPokemonAbility(u8 windowId, u8 slot)
     const u8 *name;
     int x;
     int y = 16;
+    struct Pokemon *mon = GetPartyMonFromPartyMenuId(slot);
 
-    BlitBitmapToPartyWindow(windowId, sAbilityTilemap_SwSh, 13, 0, 2, 13, 2);
+    if (GetMonData(mon, MON_DATA_IS_EGG))
+    {
+        FillWindowPixelBuffer(windowId, PIXEL_FILL(0));
+        CopyWindowToVram(windowId, COPYWIN_GFX);
+        return;
+    }
+
+    BlitBitmapToPartyWindow(windowId, sAbilityTilemap_SwSh, WIN_IN_BATTLE_ABILITY_W, 0, 0, WIN_IN_BATTLE_ABILITY_W, WIN_IN_BATTLE_ABILITY_H);
 
     {
-        struct Pokemon *mon = GetPartyMonFromPartyMenuId(slot);
-        if (GetMonData(mon, MON_DATA_SPECIES) != SPECIES_NONE && !GetMonData(mon, MON_DATA_IS_EGG))
+        if (GetMonData(mon, MON_DATA_SPECIES) != SPECIES_NONE)
         {
             abilityNum = GetMonData(mon, MON_DATA_ABILITY_NUM);
             species = GetMonData(mon, MON_DATA_SPECIES);
