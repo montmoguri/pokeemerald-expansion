@@ -180,8 +180,6 @@ enum SwShSummarySprites
     SPRITE_ARR_ID_SPA_GRADE,
     SPRITE_ARR_ID_SPD_GRADE,
     SPRITE_ARR_ID_SPE_GRADE,
-    SPRITE_ARR_ID_LR_BUTTON,
-    SPRITE_ARR_ID_INFO_PROMPT,
     SPRITE_ARR_ID_TERA_TYPE,
     SPRITE_ARR_ID_TYPE, // 2 for mon types, 5 for move types(4 moves and 1 to learn), used interchangeably, because mon types and move types aren't shown on the same screen
     SPRITE_ARR_ID_MOVE_SLOT = SPRITE_ARR_ID_TYPE + TYPE_ICON_SPRITE_COUNT,
@@ -370,8 +368,6 @@ static void PrintEggStepsRemaining(void);
 static void LoadGenderGfx(void);
 static void CreateGenderSprite(struct Pokemon *, enum Species);
 static void CreateGigantamaxSprite(void);
-static void PrintButtonIcon(u8, u8, u32, u32);
-static u8 GetButtonTextOffset(u8 buttonType);
 static void PrintTextOnWindowWithFont(u8, const u8 *, u8, u8, u8, u8, u32);
 static void PrintMovesPagePrompt(void);
 static void ClearMovesPagePrompt(void);
@@ -489,12 +485,12 @@ static void ShowCancelOrRenamePrompt(void);
 static void CB2_ReturnToSummaryScreenFromNamingScreen(void);
 static void CB2_PssChangePokemonNickname(void);
 static void UpdateMoveRelearnerState(void);
-static void PrintRightAlignedPrompt(u8, u8, const u8*, int, u8);
+static void PrintRightAlignedPrompt(u8, const u8 *, int, u8);
 
 // const rom data
 
 static const u8 sMemoNatureTextColor[]          = _("{COLOR LIGHT_BLUE}{SHADOW DYNAMIC_COLOR1}");
-static const u8 sMemoMiscTextColor[]            = _("{COLOR WHITE}{SHADOW DARK_GRAY}");
+static const u8 sMemoMiscTextColor[]            = _("{COLOR}{04}{SHADOW}{03}");
 static const u8 sStatsHPLayout[]                = _("{DYNAMIC 0}/{DYNAMIC 1}");
 static const u8 sStatsHPIVEVLayout[]            = _("{DYNAMIC 0}");
 static const u8 sMovesPPLayout[]                = _("{DYNAMIC 0}/{DYNAMIC 1}");
@@ -502,8 +498,6 @@ static const u8 sEggStepsLayout[]               = _("{DYNAMIC 0} steps");
 
 static const u8 sText_Empty[]                   = _("");
 static const u8 sText_Cancel[]                  = _("Cancel");
-static const u8 sText_Switch[]                  = _("Switch");
-static const u8 sText_Rename[]                  = _("Rename");
 static const u8 sText_Lv[]                      = _("Lv.");
 static const u8 sText_HP_Title[]                = _("HP");
 static const u8 sText_Attack_Title[]            = _("Attack");
@@ -511,9 +505,6 @@ static const u8 sText_Defense_Title[]           = _("Defense");
 static const u8 sText_SpAtk_Title[]             = _("Sp. Atk");
 static const u8 sText_SpDef_Title[]             = _("Sp. Def");
 static const u8 sText_Speed_Title[]             = _("Speed");
-static const u8 sText_ViewIVs[]                 = _("View IV");
-static const u8 sText_ViewEVs[]                 = _("View EV");
-static const u8 sText_ViewStats[]               = _("View Stats");
 static const u8 sText_Exp[]                     = _("Exp.");
 static const u8 sText_NextLv[]                  = _("Next Lv.");
 static const u8 sText_RentalPkmn[]              = _("Rental Pokémon");
@@ -521,10 +512,6 @@ static const u8 sText_None[]                    = _("None");
 static const u8 sText_Egg[]                     = _("Egg");
 static const u8 sText_Nature[]                  = _("{DYNAMIC 0}{DYNAMIC 2}{DYNAMIC 1}{DYNAMIC 5}");
 static const u8 sText_MintNature[]              = _("{DYNAMIC 0}{DYNAMIC 2} {EMOJI_LEAF}{DYNAMIC 1}");
-
-// Relearn prompt texts
-static const u8 sText_Relearn[]                  = _("Relearn");
-static const u8 sText_Info[]                     = _("Info");
 
 // Trainer Memo page texts
 static const u8 sText_MemoNature[]              = _("{DYNAMIC 0}{DYNAMIC 2}{DYNAMIC 1}{DYNAMIC 5} by nature");
@@ -630,12 +617,6 @@ const u32 sSummaryPage_Conditions_Tilemap[]         = INCGFX_U32("graphics/summa
 const u32 sSummaryPage_Memo_Tilemap[]               = INCGFX_U32("graphics/summary_screen/swsh/page_memo.bin", ".smolTM");
 
 // sprite gfx
-static const u8 sButtons_Gfx[][4 * TILE_SIZE_4BPP] = {
-    INCGFX_U8("graphics/summary_screen/swsh/button_a.png", ".4bpp"),
-    INCGFX_U8("graphics/summary_screen/swsh/button_b.png", ".4bpp"),
-    INCGFX_U8("graphics/summary_screen/swsh/button_start.png", ".4bpp"),
-    INCGFX_U8("graphics/summary_screen/swsh/button_lr.png", ".4bpp"),
-};
 static const u32 sTeraTypes_Gfx[]                   = INCGFX_U32("graphics/summary_screen/swsh/tera_types.png", ".4bpp.smol");
 static const u32 sDynamaxLevels_Gfx[]               = INCGFX_U32("graphics/summary_screen/swsh/dynamax_levels.png", ".4bpp.smol");
 static const u32 sMoveSlot_Gfx[]                    = INCGFX_U32("graphics/summary_screen/swsh/move_slot.png", ".4bpp.smol");
@@ -922,8 +903,8 @@ STATIC_ASSERT(PSS_PAGE_MEMO_END <= PSS_CHAR_BASE_TILES, PssPageMemoTilesOverflow
 // {bg, fg, shadow} entries indexing into BG palette 2
 static const u8 sTextColors[][3] =
 {
-    {0, 1, 2},   // [0] main: most page texts (species, OT, nature, ability, stats, etc.)
-    {0, 3, 4},   // [1] portrait text (nickname/level) + prompt texts
+    {0, 4, 3},   // [0] main: most page texts (species, OT, nature, ability, stats, etc.)
+    {0, 1, 2},   // [1] portrait text (nickname/level) + prompt texts
     {0, 5, 6},   // [2] shiny dex number + "HM can't be forgotten" warning
 };
 
@@ -960,10 +941,8 @@ static void (*const sTextPrinterTasks[])(u8 taskId) =
 #define TAG_FRIENDSHIP_ICON     30008
 #define TAG_GIGANTAMAX_ICON     30009
 #define TAG_TERA_TYPE           30010
-#define TAG_INFO_PROMPT         30014
 #define TAG_GENDER_ICON         30015
 #define TAG_HELD_ITEM_ICON      30017
-#define TAG_LR_BUTTON           30018
 #define TAG_DYNAMAX_LEVELS      30021
 #define TAG_MOVE_SLOT_MAIN      30022
 #define TAG_MOVE_SLOT_FOCUS     30023
@@ -2592,21 +2571,9 @@ static void ChangeSummaryState(s16 *data, u8 taskId)
     gTasks[taskId].func = Task_HandleInput;
 }
 
-enum {
-    BUTTON_A,
-    BUTTON_B,
-    BUTTON_START,
-    BUTTON_LR,
-};
-
-static void PrintRightAlignedPrompt(u8 windowId, u8 button, const u8 *text, int maxPx, u8 colorId)
+static void PrintRightAlignedPrompt(u8 windowId, const u8 *text, int maxPx, u8 colorId)
 {
-    int stringXPos = GetStringRightAlignXOffset(FONT_SMALL, text, maxPx);
-    int iconXPos = stringXPos - GetButtonTextOffset(button);
-    if (iconXPos < 0)
-        iconXPos = 0;
-    PrintButtonIcon(windowId, button, iconXPos, 4);
-    PrintTextOnWindowWithFont(windowId, text, stringXPos, 0, 0, colorId, FONT_SMALL);
+    PrintTextOnWindowWithFont(windowId, text, GetStringRightAlignXOffset(FONT_SMALL, text, maxPx), 0, 0, colorId, FONT_SMALL);
 }
 
 // draw button prompts when cycling between stats, IVs and EVs
@@ -2616,12 +2583,12 @@ static void DrawNextSkillsButtonPrompt(u8 mode)
 
     switch (mode)
     {
-    case SKILL_STATE_STATS: text = sText_ViewIVs;   break;
-    case SKILL_STATE_IVS:   text = sText_ViewEVs;   break;
-    default:                text = sText_ViewStats; break;
+    case SKILL_STATE_STATS: text = COMPOUND_STRING("{A_BUTTON} View IV");   break;
+    case SKILL_STATE_IVS:   text = COMPOUND_STRING("{A_BUTTON} View EV");   break;
+    default:                text = COMPOUND_STRING("{A_BUTTON} View Stats"); break;
     }
     FillWindowPixelBuffer(PSS_LABEL_WINDOW_PROMPT_IV_EV_STATS, PIXEL_FILL(0));
-    PrintRightAlignedPrompt(PSS_LABEL_WINDOW_PROMPT_IV_EV_STATS, BUTTON_A, text, 76, 1);
+    PrintRightAlignedPrompt(PSS_LABEL_WINDOW_PROMPT_IV_EV_STATS, text, 76, 1);
     ScheduleBgCopyTilemapToVram(0);
 }
 
@@ -3895,40 +3862,10 @@ static void CreateGenderSprite(struct Pokemon *mon, enum Species species)
     }
 }
 
-static u8 GetButtonTextOffset(u8 buttonType)
-{
-    static const u8 sButtonTextOffset[] = {
-        [BUTTON_A]     = 11,   // 8px + 3px
-        [BUTTON_B]     = 11,   // 8px + 3px
-        [BUTTON_START] = 26,   // (32 - 9)px + 3px
-        [BUTTON_LR]    = 19,   // 16px + 3px
-    };
-    return sButtonTextOffset[buttonType];
-}
-
-static void PrintButtonIcon(u8 windowId, u8 buttonType, u32 x, u32 y)
-{
-    static const struct {
-        u8 width;
-        u8 height;
-    } sButtonDimensions[] = {
-        [BUTTON_A]      = {8, 8},
-        [BUTTON_B]      = {8, 8},
-        [BUTTON_START]  = {32, 8},
-        [BUTTON_LR]     = {16, 8},
-    };
-
-    const u8 *button = sButtons_Gfx[buttonType];
-    u8 width = sButtonDimensions[buttonType].width;
-    u8 height = sButtonDimensions[buttonType].height;
-
-    BlitBitmapToWindow(windowId, button, x, y, width, height);
-}
-
 static void PrintPagePrompts(void)
 {
     ShowCancelOrRenamePrompt();
-    PrintRightAlignedPrompt(PSS_LABEL_WINDOW_PROMPT_SWITCH, BUTTON_A, sText_Switch, 60, 0);
+    PrintRightAlignedPrompt(PSS_LABEL_WINDOW_PROMPT_SWITCH, COMPOUND_STRING("{A_BUTTON} Switch"), 60, 0);
 
     if (SWSH_SUMMARY_SHOW_IV_EV)
         DrawNextSkillsButtonPrompt(SKILL_STATE_STATS);
@@ -4627,7 +4564,7 @@ static void PrintStatLabels(void)
 {
     static const u8 sTextNatureDown[] = _("{COLOR}{07}{SHADOW}{08}");
     static const u8 sTextNatureUp[] = _("{COLOR}{05}{SHADOW}{06}");
-    static const u8 sTextNatureNeutral[] = _("{COLOR}{01}");
+    static const u8 sTextNatureNeutral[] = _("{COLOR}{04}");
 
     struct StatLabelInfo {
         u8 statIndex;
@@ -6744,14 +6681,18 @@ static inline bool32 ShouldShowMoveRelearner(void)
 
 static void PrintMovesPagePrompt(void)
 {
+    const u8 *text;
+
     FillWindowPixelBuffer(PSS_LABEL_WINDOW_PROMPT_MOVES, PIXEL_FILL(0));
     if (ShouldShowMoveRelearner())
     {
-        PrintButtonIcon(PSS_LABEL_WINDOW_PROMPT_MOVES, BUTTON_START, 10, 4);
-        PrintTextOnWindowWithFont(PSS_LABEL_WINDOW_PROMPT_MOVES, sText_Relearn,
-                                  10 + GetButtonTextOffset(BUTTON_START), 0, 0, 1, FONT_SMALL);
+        text = COMPOUND_STRING("{START_BUTTON} Relearn{CLEAR 7}{A_BUTTON} Info");
     }
-    PrintRightAlignedPrompt(PSS_LABEL_WINDOW_PROMPT_MOVES, BUTTON_A, sText_Info, WIN_PROMPT_MOVES_W * TILE_WIDTH - 4, 1);
+    else
+    {
+        text = COMPOUND_STRING("{A_BUTTON} Info");
+    }
+    PrintRightAlignedPrompt(PSS_LABEL_WINDOW_PROMPT_MOVES, text, WIN_PROMPT_MOVES_W * TILE_WIDTH - 4, 1);
     PutWindowTilemap(PSS_LABEL_WINDOW_PROMPT_MOVES);
     ScheduleBgCopyTilemapToVram(0);
 }
@@ -6776,9 +6717,13 @@ static inline bool32 ShouldShowRename(void)
 static void ShowCancelOrRenamePrompt(void)
 {
     if (ShouldShowRename())
-        PrintRightAlignedPrompt(PSS_LABEL_WINDOW_PROMPT_CANCEL, BUTTON_START, sText_Rename, 68, 1);
+    {
+        PrintRightAlignedPrompt(PSS_LABEL_WINDOW_PROMPT_CANCEL, COMPOUND_STRING("{START_BUTTON} Rename"), 68, 1);
+    }
     else
-        PrintRightAlignedPrompt(PSS_LABEL_WINDOW_PROMPT_CANCEL, BUTTON_B, sText_Cancel, 68, 1);
+    {
+        PrintRightAlignedPrompt(PSS_LABEL_WINDOW_PROMPT_CANCEL, COMPOUND_STRING("{B_BUTTON} Cancel"), 68, 1);
+    }
 }
 
 static void CB2_ReturnToSummaryScreenFromNamingScreen(void)
