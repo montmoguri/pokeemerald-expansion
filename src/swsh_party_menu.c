@@ -2546,17 +2546,17 @@ static void UpdatePartySelectionDoubleLayout(s8 *slotPtr, s8 movementDir)
     case MENU_DIR_UP:
         if (*slotPtr == 0)
         {
-            *slotPtr = gPartiesCount[B_TRAINER_PLAYER] - 1;
+            *slotPtr = GetNewSlotDoubleLayout(PARTY_SIZE, MENU_DIR_UP);
             break;
         }
         else if (*slotPtr == PARTY_SIZE)
         {
-            *slotPtr = gPartiesCount[B_TRAINER_PLAYER] - 1;
+            *slotPtr = GetNewSlotDoubleLayout(PARTY_SIZE, MENU_DIR_UP);
             break;
         }
         else if (*slotPtr == PARTY_SIZE + 1)
         {
-            *slotPtr = gPartiesCount[B_TRAINER_PLAYER] - 1;
+            *slotPtr = GetNewSlotDoubleLayout(PARTY_SIZE, MENU_DIR_UP);
             break;
         }
         newSlot = GetNewSlotDoubleLayout(*slotPtr, newSlot);
