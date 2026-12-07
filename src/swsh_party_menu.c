@@ -472,8 +472,7 @@ static void TryGiveItemOrMailToSelectedMon(u8);
 static void TryEnterMonForMinigame(u8, u8);
 static void Task_TryCreateSelectionWindow(u8);
 static inline u8 GetButtonPromptType(void);
-static void ShowButtonPrompt(u8 type);
-static void PrintButtonIcon(u8 windowId, u8 buttonType, u32 x, u32 y);
+static void ShowButtonPrompt(void);
 static void PrintTextOnWindowWithFont(u8 windowId, const u8 *string, u8 x, u8 y, u8 lineSpacing, u8 colorId, u32 fontId);
 static void FinishTwoMonAction(u8);
 static void CancelParticipationPrompt(u8);
@@ -958,17 +957,7 @@ static bool8 ShowPartyMenu(void)
         }
         break;
     case 14:
-        {
-            u8 promptType = GetButtonPromptType();
-            if (promptType != BUTTON_PROMPT_NONE
-                && sPartyMenuInternal != NULL
-                && sPartyMenuInternal->promptWindowId != WINDOW_NONE)
-            {
-                ShowButtonPrompt(promptType);
-                PutWindowTilemap(sPartyMenuInternal->promptWindowId);
-                ScheduleBgCopyTilemapToVram(1);
-            }
-        }
+        ShowButtonPrompt();
         gMain.state++;
         break;
     case 15:
@@ -1111,17 +1100,7 @@ static bool8 ReloadPartyMenu(void)
         }
         break;
     case 12:
-        {
-            u8 promptType = GetButtonPromptType();
-            if (promptType != BUTTON_PROMPT_NONE
-                && sPartyMenuInternal != NULL
-                && sPartyMenuInternal->promptWindowId != WINDOW_NONE)
-            {
-                ShowButtonPrompt(promptType);
-                PutWindowTilemap(sPartyMenuInternal->promptWindowId);
-                ScheduleBgCopyTilemapToVram(1);
-            }
-        }
+        ShowButtonPrompt();
         gMain.state++;
         break;
     case 13:
@@ -2673,17 +2652,7 @@ static void Task_ReturnToChooseMonAfterText(u8 taskId)
         ClearWindowTilemap(WIN_MSG);
         DestroyMessageWindowSprite();
         ScheduleBgCopyTilemapToVram(0);
-        {
-            u8 promptType = GetButtonPromptType();
-            if (promptType != BUTTON_PROMPT_NONE
-                && sPartyMenuInternal != NULL
-                && sPartyMenuInternal->promptWindowId != WINDOW_NONE)
-            {
-                ShowButtonPrompt(promptType);
-                PutWindowTilemap(sPartyMenuInternal->promptWindowId);
-                ScheduleBgCopyTilemapToVram(1);
-            }
-        }
+        ShowButtonPrompt();
         if (MenuHelpers_IsLinkActive() == TRUE)
         {
             gTasks[taskId].func = Task_WaitForLinkAndReturnToChooseMon;
@@ -3023,8 +2992,6 @@ static void LoadPartyMenuWindows(void)
         || gPartyMenu.layout == PARTY_LAYOUT_MULTI_FULL_PARTNER)
     {
         sPartyMenuInternal->promptWindowId = PARTY_LABEL_WINDOW_PROMPT;
-        FillWindowPixelBuffer(PARTY_LABEL_WINDOW_PROMPT, PIXEL_FILL(0));
-        CopyWindowToVram(PARTY_LABEL_WINDOW_PROMPT, COPYWIN_GFX);
     }
     else
     {
@@ -3058,35 +3025,6 @@ static void AllocBattleInfoWindows(void)
     }
 }
 
-static void PrintButtonIcon(u8 windowId, u8 buttonType, u32 x, u32 y)
-{
-    static const struct {
-        u8 width;
-        u8 height;
-    } sButtonDimensions[] = {
-        [BUTTON_START]  = {32, 8},
-        [BUTTON_SELECT] = {16, 8},
-        [BUTTON_L]      = {16, 8},
-        [BUTTON_R]      = {16, 8},
-    };
-
-    const u8 *button = NULL;
-    u8 width = 0;
-    u8 height = 0;
-
-    if (buttonType <= BUTTON_R)
-    {
-        button = sButtons_Gfx[buttonType];
-        width = sButtonDimensions[buttonType].width;
-        height = sButtonDimensions[buttonType].height;
-    }
-
-    if (button == NULL || width == 0 || height == 0)
-        return;
-
-    BlitBitmapToWindow(windowId, button, x, y, width, height);
-}
-
 static void PrintTextOnWindowWithFont(u8 windowId, const u8 *string, u8 x, u8 y, u8 lineSpacing, u8 colorId, u32 fontId)
 {
     AddTextPrinterParameterized4(windowId, fontId, x, y, 0, lineSpacing, sFontColorTable[colorId], 0, string);
@@ -3112,68 +3050,29 @@ static inline u8 GetButtonPromptType(void)
     return BUTTON_PROMPT_NONE;
 }
 
-static const struct {
-    u8 iconType;
-    u8 iconOffset;
-    const u8 *text;
-    u8 totalWidth;
-} sPromptButtonInfo[] = {
-    [BUTTON_PROMPT_NONE]         = {BUTTON_NONE,    0,                    NULL,  0},
-    [BUTTON_PROMPT_CONFIRM]      = {BUTTON_START,  25,       sMenuText_Confirm, 60},
-    [BUTTON_PROMPT_SWITCH]       = {BUTTON_L,      15,        sMenuText_Switch, 45},
-    [BUTTON_PROMPT_BOXES]        = {BUTTON_R,      15,         sMenuText_Boxes, 41},
-    [BUTTON_PROMPT_VIEW_PARTNER] = {BUTTON_R,      15,                    NULL,  0},
-    [BUTTON_PROMPT_VIEW_PLAYER]  = {BUTTON_R,      15,                    NULL,  0},
-};
-
-static void ShowButtonPrompt(u8 type)
+static void ShowButtonPrompt(void)
 {
-    if (type == BUTTON_PROMPT_NONE
-        || sPartyMenuInternal == NULL
-        || sPartyMenuInternal->promptWindowId == WINDOW_NONE)
+    if (sPartyMenuInternal == NULL || sPartyMenuInternal->promptWindowId == WINDOW_NONE)
         return;
 
     u8 promptWindowId = sPartyMenuInternal->promptWindowId;
+    const u8 *str = NULL;
 
-    switch (type)
+    FillWindowPixelBuffer(promptWindowId, PIXEL_FILL(0));
+
+    switch (GetButtonPromptType())
     {
     case BUTTON_PROMPT_VIEW_PARTNER:
+        StringCopy(gStringVar1, GetTrainerPartnerName());
+        StringExpandPlaceholders(gStringVar4, COMPOUND_STRING("{R_BUTTON} {STR_VAR_1}'s party"));
+        str = gStringVar4;
+        break;
     case BUTTON_PROMPT_VIEW_PLAYER:
-        {
-            const u8 *text;
-            if (type == BUTTON_PROMPT_VIEW_PARTNER)
-            {
-                StringCopy(gStringVar1, GetTrainerPartnerName());
-                StringExpandPlaceholders(gStringVar4, sMenuText_ViewPartnerParty);
-                text = gStringVar4;
-            }
-            else
-            {
-                text = sMenuText_ViewPlayerParty;
-            }
-            int stringXPos = GetStringRightAlignXOffset(FONT_SMALL, text, 104);
-            int iconXPos = stringXPos - 15;
-            if (iconXPos < 0)
-                iconXPos = 0;
-            PrintButtonIcon(promptWindowId, BUTTON_R, iconXPos, 4);
-            PrintTextOnWindowWithFont(promptWindowId, text, stringXPos, 0, 0, 4, FONT_SMALL);
-            CopyWindowToVram(promptWindowId, COPYWIN_GFX);
-        }
+        str = COMPOUND_STRING("{R_BUTTON} Your party");
         break;
-
     case BUTTON_PROMPT_CONFIRM:
-        {
-            const u8 *text = sPromptButtonInfo[BUTTON_PROMPT_CONFIRM].text;
-            int stringXPos = GetStringRightAlignXOffset(FONT_SMALL, text, 104);
-            int iconXPos = stringXPos - sPromptButtonInfo[BUTTON_PROMPT_CONFIRM].iconOffset;
-            if (iconXPos < 0)
-                iconXPos = 0;
-            PrintButtonIcon(promptWindowId, sPromptButtonInfo[BUTTON_PROMPT_CONFIRM].iconType, iconXPos, 4);
-            PrintTextOnWindowWithFont(promptWindowId, text, stringXPos, 0, 0, 4, FONT_SMALL);
-            CopyWindowToVram(promptWindowId, COPYWIN_GFX);
-        }
+        str = COMPOUND_STRING("{START_BUTTON} Confirm");
         break;
-
     case BUTTON_PROMPT_SWITCH:
     case BUTTON_PROMPT_BOXES:
         {
@@ -3201,40 +3100,30 @@ static void ShowButtonPrompt(u8 type)
                 canShowBoxes = TRUE;
             }
 
-            u8 drawList[2];
-            u8 drawCount = 0;
-            if (canShowSwitch)
-                drawList[drawCount++] = BUTTON_PROMPT_SWITCH;
-            if (canShowBoxes)
-                drawList[drawCount++] = BUTTON_PROMPT_BOXES;
-
-            if (drawCount == 0)
-                break;
-
-            int i;
-            int gap = (drawCount > 1) ? 6 : 0;
-            int combinedWidth = 0;
-            for (i = 0; i < drawCount; ++i)
-                combinedWidth += sPromptButtonInfo[drawList[i]].totalWidth;
-            combinedWidth += gap * (drawCount - 1);
-
-            int curLeft = 104 - combinedWidth;
-            for (i = 0; i < drawCount; ++i)
+            if (canShowSwitch && canShowBoxes)
             {
-                u8 idx = drawList[i];
-                const u8 *text = sPromptButtonInfo[idx].text;
-                int stringXPos = GetStringRightAlignXOffset(FONT_SMALL, text, sPromptButtonInfo[idx].totalWidth) + curLeft;
-                int iconXPos = stringXPos - sPromptButtonInfo[idx].iconOffset;
-                if (iconXPos < 0)
-                    iconXPos = 0;
-                PrintButtonIcon(promptWindowId, sPromptButtonInfo[idx].iconType, iconXPos, 4);
-                PrintTextOnWindowWithFont(promptWindowId, text, stringXPos, 0, 0, 4, FONT_SMALL);
-                curLeft += sPromptButtonInfo[idx].totalWidth + gap;
+                str = COMPOUND_STRING("{L_BUTTON} Switch{CLEAR 6}{R_BUTTON} Boxes");
             }
-            CopyWindowToVram(promptWindowId, COPYWIN_GFX);
+            else if (canShowSwitch)
+            {
+                str = COMPOUND_STRING("{L_BUTTON} Switch");
+            }
+            else if (canShowBoxes)
+            {
+                str = COMPOUND_STRING("{R_BUTTON} Boxes");
+            }
         }
         break;
     }
+
+    if (str != NULL)
+    {
+        PrintTextOnWindowWithFont(promptWindowId, str, GetStringRightAlignXOffset(FONT_SMALL, str, WIN_PROMPT_W * TILE_WIDTH), 0, 0, 4, FONT_SMALL);
+        PutWindowTilemap(promptWindowId);
+        ScheduleBgCopyTilemapToVram(1);
+    }
+
+    CopyWindowToVram(promptWindowId, COPYWIN_GFX);
 }
 
 static u16 *GetPartyMenuPalBufferPtr(u8 paletteId)

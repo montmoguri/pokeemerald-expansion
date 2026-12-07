@@ -1,11 +1,3 @@
-enum {
-    BUTTON_START,
-    BUTTON_SELECT,
-    BUTTON_L,
-    BUTTON_R,
-    BUTTON_NONE = 0xFF,
-};
-
 static const u32 sPartyMenuBg_Gfx[]             = INCGFX_U32("graphics/party_menu/swsh/tiles.png", ".4bpp.smol");
 static const u16 sPartyMenuBg_Pal[]             = INCGFX_U16("graphics/party_menu/swsh/tiles.png", ".gbapal");
 static const u32 sPartyMenuBg_Main_Tilemap[]    = INCGFX_U32("graphics/party_menu/swsh/bg_main.bin", ".smolTM");
@@ -19,23 +11,11 @@ static const u32 sSelectFrame_Gfx[]             = INCGFX_U32("graphics/party_men
 
 static const u16 sHeldItem_Pal[]                = INCGFX_U16("graphics/party_menu/swsh/hold_icons.png", ".gbapal");
 
-static const u8 sButtons_Gfx[][4 * TILE_SIZE_4BPP] = {
-    [BUTTON_START]  = INCGFX_U8("graphics/party_menu/swsh/button_start.png", ".4bpp"),
-    [BUTTON_SELECT] = INCGFX_U8("graphics/party_menu/swsh/button_select.png", ".4bpp"),
-    [BUTTON_L]      = INCGFX_U8("graphics/party_menu/swsh/button_l.png", ".4bpp"),
-    [BUTTON_R]      = INCGFX_U8("graphics/party_menu/swsh/button_r.png", ".4bpp"),
-};
-
 // For global use, specifically dexnav
 const u32 gHeldItemGfx[]        = INCGFX_U32("graphics/party_menu/hold_icons.png", ".4bpp");
 const u16 gHeldItemPalette[]    = INCGFX_U16("graphics/party_menu/hold_icons.png", ".gbapal");
 
 static const u8 sText_EggNickname[POKEMON_NAME_LENGTH + 1]  = _("Egg");
-static const u8 sMenuText_Confirm[]                         = _("Confirm");
-static const u8 sMenuText_Switch[]                          = _("Switch");
-static const u8 sMenuText_Boxes[]                           = _("Boxes");
-static const u8 sMenuText_ViewPartnerParty[]                = _("{STR_VAR_1}'s party");
-static const u8 sMenuText_ViewPlayerParty[]                 = _("Your party");
 static const u8 sText_SendThisMonToPC[]                     = _("Send {STR_VAR_1} to the PC?");
 
 static const struct BgTemplate sPartyMenuBgTemplates[] =
@@ -205,7 +185,7 @@ static const u8 sFontColorTable[][3] =
 #define WIN_MSG_TILES               (WIN_MSG_W * WIN_MSG_H)
 #define WIN_MSG_BASE                WIN_PARTY_SLOT(PARTY_SIZE)
 
-#define WIN_PROMPT_W                14
+#define WIN_PROMPT_W                13
 #define WIN_PROMPT_H                2
 #define WIN_PROMPT_TILES            (WIN_PROMPT_W * WIN_PROMPT_H)
 #define WIN_PROMPT_BASE             (WIN_MSG_BASE + WIN_MSG_TILES)
