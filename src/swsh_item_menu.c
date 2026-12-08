@@ -294,13 +294,16 @@ static void UpdatePocketItemLists(void);
 static void InitPocketListPositions(void);
 static u8 CreateBagInputHandlerTask(u8);
 static void BagMenu_MoveCursorCallback(s32, bool8);
+static void BagList_ClearRow(u8);
 static void BagList_RefreshRow(u8);
 static void BagList_RefreshColors(void);
+static void BagList_SetRowPalette(u8, u8);
+static void BagMenu_LoadListPalette(u8, u8, u8);
 static void BagList_ScrollRows(bool32);
 static u8 BagList_RowHeight(void);
 static void BagList_Refresh(void);
 static s16 BagList_RowSpriteY(void);
-static void BagList_PrintRowExtras(u32, u8, bool32);
+static void BagList_PrintRowExtras(u32, u8);
 static void ItemMenu_UseOutOfBattle(u8);
 static void ItemMenu_Toss(u8);
 static void ItemMenu_Register(u8);
@@ -993,10 +996,16 @@ static const struct SpriteTemplate sSpriteTemplate_MoneyLabel =
 };
 
 
+#define LIST_PAL_NORMAL             1
+#define LIST_PAL_HOVER              6
+#define LIST_BG_TILEMAP_WIDTH       32
+
 enum {
     COLORID_NORMAL,
     COLORID_HOVER_NAME,
     COLORID_HOVER_QTY,
+    COLORID_LIST_NAME,
+    COLORID_LIST_QTY,
     COLORID_POCKET_NAME,
     COLORID_NO_FLAVOR,
     COLORID_PARTY_TEXT,
@@ -1009,6 +1018,8 @@ static const u8 sFontColorTable[][3] = {
     [COLORID_NORMAL]                = {0,  1,  3},
     [COLORID_HOVER_NAME]            = {0,  2,  4},
     [COLORID_HOVER_QTY]             = {0,  2,  5},
+    [COLORID_LIST_NAME]             = {0,  8,  9},
+    [COLORID_LIST_QTY]              = {0,  8, 10},
     [COLORID_POCKET_NAME]           = {0,  2,  6},
     [COLORID_NO_FLAVOR]             = {0,  3,  7},
     [COLORID_PARTY_TEXT]            = {0,  9, 10},
@@ -1134,7 +1145,7 @@ static const struct WindowTemplate sDefaultBagWindows[] =
         .tilemapTop = 3,
         .width = WIN_ITEM_LIST_W,
         .height = WIN_ITEM_LIST_H,
-        .paletteNum = 1,
+        .paletteNum = LIST_PAL_NORMAL,
         .baseBlock = WIN_ITEM_LIST_BASE,
     },
     [WIN_DESCRIPTION] = {
@@ -1945,6 +1956,8 @@ static bool8 LoadBagMenu_Graphics(void)
         break;
     case 4:
         LoadPalette(sBagScreen_Pal, BG_PLTT_ID(0), 6 * PLTT_SIZE_4BPP);
+        BagMenu_LoadListPalette(LIST_PAL_NORMAL, COLORID_NORMAL, COLORID_NORMAL);
+        BagMenu_LoadListPalette(LIST_PAL_HOVER, COLORID_HOVER_NAME, COLORID_HOVER_QTY);
         gBagMenu->graphicsLoadState++;
         break;
     case 5:
@@ -2265,6 +2278,9 @@ static void LoadBagItemListBuffers(u8 pocketId)
 #define LIST_ROW_HM_ICON_X          8
 #define LIST_ROW_REGISTERED_X       102
 #define LIST_ROW_REGISTERED_Y       4
+#define LIST_SLIDE_FRAMES           8
+#define LIST_SLIDE_FRAMES_HELD      1
+#define LIST_SLIDE_FRAMES_INTERRUPT 2
 
 static void GetItemNameFromPocket(u8 *dest, enum Item itemId)
 {
@@ -2554,7 +2570,10 @@ static void BagList_Step(bool32 movingDown, bool32 allowWrap)
 static void BagList_Refresh(void)
 {
     PutWindowTilemap(WIN_ITEM_LIST);
+    BagList_SetRowPalette(gBagPosition.cursorPosition[gBagPosition.pocket], LIST_PAL_HOVER);
     FillWindowPixelBuffer(WIN_ITEM_LIST, PIXEL_FILL(0));
+    gBagMenu->hoveredItemIndex = BagList_SelectedId();
+    BagList_RefreshColors();
     BagMenu_MoveCursorCallback(BagList_SelectedId(), TRUE);
     CopyWindowToVram(WIN_ITEM_LIST, COPYWIN_GFX);
 }
@@ -2569,7 +2588,8 @@ static void BagList_Move(bool32 movingDown, bool32 allowWrap)
 {
     u8 pocket = gBagPosition.pocket;
     u16 oldScroll = gBagPosition.scrollPosition[pocket];
-    u16 oldAbs = oldScroll + gBagPosition.cursorPosition[pocket];
+    u8 oldCursorRow = gBagPosition.cursorPosition[pocket];
+    u16 oldAbs = oldScroll + oldCursorRow;
     u16 newScroll;
 
     BagList_Step(movingDown, allowWrap);
@@ -2578,11 +2598,27 @@ static void BagList_Move(bool32 movingDown, bool32 allowWrap)
     if (newScroll + gBagPosition.cursorPosition[pocket] == oldAbs)
         return;
 
-    if (newScroll != oldScroll)
+    gBagMenu->hoveredItemIndex = BagList_SelectedId();
+
+    if (gBagPosition.cursorPosition[pocket] != oldCursorRow)
+    {
+        BagList_SetRowPalette(oldCursorRow, LIST_PAL_NORMAL);
+        BagList_SetRowPalette(gBagPosition.cursorPosition[pocket], LIST_PAL_HOVER);
+    }
+
+    if (gBagMenu->toSwapPos != NOT_SWAPPING
+     || (newScroll != oldScroll && newScroll != oldScroll + 1 && newScroll + 1 != oldScroll))
+    {
+        BagList_RefreshColors();
+        CopyWindowToVram(WIN_ITEM_LIST, COPYWIN_GFX);
+    }
+    else if (newScroll != oldScroll)
+    {
         BagList_ScrollRows(newScroll > oldScroll);
+        CopyWindowToVram(WIN_ITEM_LIST, COPYWIN_GFX);
+    }
 
     BagMenu_MoveCursorCallback(BagList_SelectedId(), FALSE);
-    CopyWindowToVram(WIN_ITEM_LIST, COPYWIN_GFX);
 }
 
 static s32 BagList_ProcessInput(void)
@@ -2606,6 +2642,13 @@ static u8 BagList_RowHeight(void)
     return GetFontAttribute(LIST_FONT, FONTATTR_MAX_LETTER_HEIGHT) + LIST_ROW_PADDING;
 }
 
+static void BagList_ClearRow(u8 row)
+{
+    u32 rowSize = sDefaultBagWindows[WIN_ITEM_LIST].width * (BagList_RowHeight() / TILE_HEIGHT) * TILE_SIZE_4BPP;
+
+    CpuFastFill8(PIXEL_FILL(0), gWindows[WIN_ITEM_LIST].tileData + row * rowSize, rowSize);
+}
+
 static void BagList_RefreshRow(u8 row)
 {
     u32 absIndex = gBagPosition.scrollPosition[gBagPosition.pocket] + row;
@@ -2613,16 +2656,14 @@ static void BagList_RefreshRow(u8 row)
     if (absIndex >= gBagMenu->numItemStacks[gBagPosition.pocket])
         return;
 
-    u8 windowWidth = sDefaultBagWindows[WIN_ITEM_LIST].width * 8;
     u8 rowHeight = BagList_RowHeight();
     u8 rowY = LIST_TOP_Y + row * rowHeight;
-    bool32 isHovered = ((s32)absIndex == gBagMenu->hoveredItemIndex);
 
-    FillWindowPixelRect(WIN_ITEM_LIST, PIXEL_FILL(0), 0, rowY, windowWidth, rowHeight);
-    BagList_PrintRowExtras(absIndex, rowY, isHovered);
+    BagList_ClearRow(row);
+    BagList_PrintRowExtras(absIndex, rowY);
     BagMenu_Print(WIN_ITEM_LIST, LIST_FONT, sListBuffer2->name[absIndex],
                   LIST_ROW_NAME_X, rowY, 0, 0, TEXT_SKIP_DRAW,
-                  isHovered ? COLORID_HOVER_NAME : COLORID_NORMAL);
+                  COLORID_LIST_NAME);
 }
 
 static void BagList_RefreshColors(void)
@@ -2637,6 +2678,35 @@ static void BagList_RefreshColors(void)
     }
 }
 
+static void BagList_SetRowPalette(u8 row, u8 pal)
+{
+    u16 *buf = (u16 *)GetBgTilemapBuffer(1);
+    u8 bandTiles = BagList_RowHeight() / TILE_HEIGHT;
+    u8 top = sDefaultBagWindows[WIN_ITEM_LIST].tilemapTop + row * bandTiles;
+    u8 left = sDefaultBagWindows[WIN_ITEM_LIST].tilemapLeft;
+
+    for (u8 y = 0; y < bandTiles; y++)
+        for (u8 x = 0; x < sDefaultBagWindows[WIN_ITEM_LIST].width; x++)
+        {
+            u16 *entry = &buf[(top + y) * LIST_BG_TILEMAP_WIDTH + left + x];
+            *entry = (*entry & 0x0FFF) | ((u16)pal << 12);
+        }
+    ScheduleBgCopyTilemapToVram(1);
+}
+
+static void BagMenu_LoadListPalette(u8 palSlot, u8 nameColorId, u8 qtyColorId)
+{
+    u16 pal[PLTT_SIZE_4BPP / sizeof(u16)];
+
+    CpuCopy16(&gPlttBufferUnfaded[BG_PLTT_ID(LIST_PAL_NORMAL)], pal, PLTT_SIZE_4BPP);
+    for (u32 i = 0; i < ARRAY_COUNT(sFontColorTable[0]); i++)
+    {
+        pal[sFontColorTable[COLORID_LIST_NAME][i]] = pal[sFontColorTable[nameColorId][i]];
+        pal[sFontColorTable[COLORID_LIST_QTY][i]] = pal[sFontColorTable[qtyColorId][i]];
+    }
+    LoadPalette(pal, BG_PLTT_ID(palSlot), PLTT_SIZE_4BPP);
+}
+
 static void BagList_ScrollRows(bool32 movingDown)
 {
     u8 shown = BagList_ShownRows(gBagPosition.pocket);
@@ -2648,7 +2718,6 @@ static void BagList_ScrollRows(bool32 movingDown)
     {
         ScrollWindow(WIN_ITEM_LIST, 0, rowHeight, PIXEL_FILL(0));
         BagList_RefreshRow(shown - 1);
-        FillWindowPixelRect(WIN_ITEM_LIST, PIXEL_FILL(0), 0, 0, width, LIST_TOP_Y);
     }
     else
     {
@@ -2667,18 +2736,25 @@ static s16 BagList_RowSpriteY(void)
     return windowTop + LIST_TOP_Y + gBagPosition.cursorPosition[gBagPosition.pocket] * BagList_RowHeight() + LIST_SPRITE_ROW_Y_OFFSET;
 }
 
+static u32 BagList_SlideDuration(bool32 onInit)
+{
+    if (!onInit && gBagMenu->cursorAnimId != INVALID_COMFY_ANIM && !gComfyAnims[gBagMenu->cursorAnimId].completed)
+    {
+        return (gMain.heldKeys & (DPAD_UP | DPAD_DOWN)) ? LIST_SLIDE_FRAMES_HELD : LIST_SLIDE_FRAMES_INTERRUPT;
+    }
+
+    return LIST_SLIDE_FRAMES;
+}
+
 static void BagMenu_MoveCursorCallback(s32 itemIndex, bool8 onInit)
 {
     s16 spriteY = BagList_RowSpriteY();
     u8 total = gBagMenu->numItemStacks[gBagPosition.pocket];
-    u32 durationFrames = 8;
+    u32 durationFrames = BagList_SlideDuration(onInit);
 
     if (gBagMenu->cursorAnimId != INVALID_COMFY_ANIM)
     {
         struct ComfyAnim *cursorAnim = &gComfyAnims[gBagMenu->cursorAnimId];
-
-        if (!onInit && !cursorAnim->completed)
-            durationFrames = (gMain.heldKeys & (DPAD_UP | DPAD_DOWN)) ? 1 : 2;
 
         InitComfyAnim_Easing(&(struct ComfyAnimEasingConfig){
             .from = cursorAnim->position,
@@ -2711,24 +2787,6 @@ static void BagMenu_MoveCursorCallback(s32 itemIndex, bool8 onInit)
     }
 #endif
 
-    {
-        s32 oldHovered = gBagMenu->hoveredItemIndex;
-        gBagMenu->hoveredItemIndex = itemIndex;
-        if (!onInit
-         && oldHovered >= 0 && itemIndex >= 0
-         && (oldHovered - itemIndex == 1 || itemIndex - oldHovered == 1)
-         && gBagMenu->toSwapPos == NOT_SWAPPING)
-        {
-            s32 oldRow = oldHovered - (s32)gBagPosition.scrollPosition[gBagPosition.pocket];
-            if (oldRow >= 0 && oldRow < BagList_ShownRows(gBagPosition.pocket))
-                BagList_RefreshRow(oldRow);
-            BagList_RefreshRow(gBagPosition.cursorPosition[gBagPosition.pocket]);
-        }
-        else
-        {
-            BagList_RefreshColors();
-        }
-    }
 #if SWSH_BAG_IN_BAG_USE
     if (gBagPosition.pocket == POCKET_TM_HM && gBagPosition.location != ITEMMENULOCATION_PARTY)
         BagMenu_UpdateTMHMPartyBlend(itemIndex);
@@ -2802,7 +2860,7 @@ static void BagMenu_MoveCursorCallback(s32 itemIndex, bool8 onInit)
     }
 }
 
-static void BagList_PrintRowExtras(u32 itemIndex, u8 y, bool32 isHovered)
+static void BagList_PrintRowExtras(u32 itemIndex, u8 y)
 {
     struct ItemSlot itemSlot = BagList_GetSlot(gBagPosition.pocket, itemIndex);
 
@@ -2819,7 +2877,7 @@ static void BagList_PrintRowExtras(u32 itemIndex, u8 y, bool32 isHovered)
         StringExpandPlaceholders(gStringVar4, gText_xVar1);
         offset = GetStringRightAlignXOffset(FONT_NARROW, gStringVar4, LIST_ROW_QTY_RIGHT);
         BagMenu_Print(WIN_ITEM_LIST, FONT_NARROW, gStringVar4, offset, y, 0, 0, TEXT_SKIP_DRAW,
-                      isHovered ? COLORID_HOVER_QTY : COLORID_NORMAL);
+                      COLORID_LIST_QTY);
     }
     else
     {
