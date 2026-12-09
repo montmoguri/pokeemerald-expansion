@@ -135,6 +135,8 @@ void CreateCurrencyMartDecoration_SwSh(const u16 *products, enum MartCurrency cu
 }
 
 #define SHOP_MENU_PALETTE_ID (gMapHeader.mapLayout->isFrlg ? 11 : 12)
+#define SHOP_LIST_HOVER_PALETTE_ID 13
+#define SHOP_LIST_BG_TILEMAP_WIDTH 32
 
 // Mont note: shop menu shares char base 0 with the field tileset, current design only use 9 tiles
 #define SHOP_MENU_BASE_TILE 1014
@@ -167,6 +169,8 @@ enum {
     COLORID_MONEY,
     COLORID_IN_BAG,
     COLORID_NO_FLAVOR,
+    COLORID_LIST_NAME,
+    COLORID_LIST_PRICE,
 };
 
 enum {
@@ -207,7 +211,6 @@ struct ShopData
     u16 listShown;
     u16 scrollOffset;
     u16 selectedRow;
-    s32 hoveredIndex;
     u32 unitPrice;
     u32 totalCost;
     u16 maxQuantity;
@@ -269,7 +272,8 @@ static u16 BuyMenuGetEntryId(u32 index);
 static u32 BuyMenuGetItemPrice(u32 index);
 static bool32 BuyMenuIsSoldOut(u32 itemId);
 static void BuyMenuPrintMoney(void);
-static void BuyMenuPrintPriceInList(u32 index, u8 y, bool32 isHovered);
+static void BuyMenuPrintPriceInList(u32 index, u8 y);
+static void BuyMenuLoadListPalette(u8 palSlot, u8 nameColorId, u8 priceColorId);
 static void BuyMenuPrintItemDescription(u32 itemId);
 static void BuyMenuPrintQuantityInBag(u32 itemId);
 static void HideInfoViews(void);
@@ -312,7 +316,10 @@ static void SpriteCB_SlideCursorY(struct Sprite *sprite);
 static void SpriteCB_ScrollThumb(struct Sprite *sprite);
 static s16 ShopList_RowSpriteY(u16 row);
 static u8 ShopList_RowHeight(void);
+static void ShopList_ClearRow(u8 row);
+static u32 ShopList_SlideDuration(bool32 onInit);
 static void ShopList_RefreshRow(u8 row);
+static void ShopList_SetRowPalette(u8 row, u8 pal);
 static void ShopList_RefreshColors(void);
 static void ShopList_ScrollRows(bool32 movingDown);
 static void ShopList_SeekTo(u16 absPos);
@@ -959,8 +966,10 @@ static const u8 sFontColorTable[][3] =
     [COLORID_HOVER_NAME]    = {0,  7,  8},
     [COLORID_HOVER_PRICE]   = {0,  7,  9},
     [COLORID_MONEY]         = {0,  7, 10},
-    [COLORID_IN_BAG]        = {0,  11, 12},
-    [COLORID_NO_FLAVOR]     = {0,  13,  6},
+    [COLORID_IN_BAG]        = {0, 11, 12},
+    [COLORID_NO_FLAVOR]     = {0, 13,  6},
+    [COLORID_LIST_NAME]     = {0,  4, 14},
+    [COLORID_LIST_PRICE]    = {0,  4, 15},
 };
 
 static const struct YesNoFuncTable sShopPurchaseYesNoFuncs =
@@ -1073,8 +1082,8 @@ static void BuyMenuInitWindows(void)
 
     InitWindows(sShopBuyMenuWindowTemplates);
     DeactivateAllTextPrinters();
-    LoadUserWindowBorderGfx(WIN_MESSAGE, SHOP_BASE_STD_BORDER, BG_PLTT_ID(13));
-    LoadMessageBoxGfx(WIN_MESSAGE, SHOP_BASE_MSGBOX, BG_PLTT_ID(14));
+    LoadUserWindowBorderGfx(WIN_MESSAGE, SHOP_BASE_STD_BORDER, BG_PLTT_ID(STD_WINDOW_PALETTE_NUM));
+    LoadMessageBoxGfx(WIN_MESSAGE, SHOP_BASE_MSGBOX, BG_PLTT_ID(DLG_WINDOW_PALETTE_NUM));
 
     for (windowId = WIN_MONEY; windowId <= WIN_QUANTITY_IN_BAG; windowId++)
     {
@@ -1101,6 +1110,8 @@ static void BuyMenuDecompressBgGraphics(void)
     DecompressAndCopyTileDataToVram(1, sShopMenu_Gfx, 0, SHOP_MENU_BASE_TILE, 0);
     DecompressDataWithHeaderWram(sShopMenu_Tilemap, sShopData->menuTilemap);
     LoadPalette(sShopMenu_Pal, BG_PLTT_ID(SHOP_MENU_PALETTE_ID), PLTT_SIZE_4BPP);
+    BuyMenuLoadListPalette(SHOP_MENU_PALETTE_ID, COLORID_NORMAL, COLORID_NORMAL);
+    BuyMenuLoadListPalette(SHOP_LIST_HOVER_PALETTE_ID, COLORID_HOVER_NAME, COLORID_HOVER_PRICE);
     BuyMenuLoadSpriteGfx();
 }
 
@@ -1337,6 +1348,9 @@ static u16 BuyMenuGetEntryId(u32 index)
 #define LIST_ROW_NAME_X             2
 #define LIST_ROW_NAME_MAX_WIDTH     86
 #define LIST_ROW_MOVE_MAX_WIDTH     (NUM_TECHNICAL_MACHINES >= 100 ? 60 : 65) // for TMs
+#define LIST_SLIDE_FRAMES           8
+#define LIST_SLIDE_FRAMES_HELD      1
+#define LIST_SLIDE_FRAMES_INTERRUPT 2
 
 static void BuyMenuBuildItemNames(void)
 {
@@ -1471,7 +1485,20 @@ static void BuyMenuPrintMoney(void)
     CopyWindowToVram(WIN_MONEY, COPYWIN_GFX);
 }
 
-static void BuyMenuPrintPriceInList(u32 index, u8 y, bool32 isHovered)
+static void BuyMenuLoadListPalette(u8 palSlot, u8 nameColorId, u8 priceColorId)
+{
+    u16 pal[PLTT_SIZE_4BPP / sizeof(u16)];
+
+    CpuCopy16(&gPlttBufferUnfaded[BG_PLTT_ID(SHOP_MENU_PALETTE_ID)], pal, PLTT_SIZE_4BPP);
+    for (u32 i = 0; i < ARRAY_COUNT(sFontColorTable[0]); i++)
+    {
+        pal[sFontColorTable[COLORID_LIST_NAME][i]] = pal[sFontColorTable[nameColorId][i]];
+        pal[sFontColorTable[COLORID_LIST_PRICE][i]] = pal[sFontColorTable[priceColorId][i]];
+    }
+    LoadPalette(pal, BG_PLTT_ID(palSlot), PLTT_SIZE_4BPP);
+}
+
+static void BuyMenuPrintPriceInList(u32 index, u8 y)
 {
     u8 windowWidth = sShopBuyMenuWindowTemplates[WIN_ITEM_LIST].width * 8;
 
@@ -1486,7 +1513,7 @@ static void BuyMenuPrintPriceInList(u32 index, u8 y, bool32 isHovered)
 
     BuyMenuPrint(WIN_ITEM_LIST, LIST_FONT, gStringVar4,
                  GetStringRightAlignXOffset(LIST_FONT, gStringVar4, windowWidth), y, 0, 0,
-                 TEXT_SKIP_DRAW, isHovered ? COLORID_HOVER_PRICE : COLORID_NORMAL);
+                 TEXT_SKIP_DRAW, COLORID_LIST_PRICE);
 }
 
 #define DESCRIPTION_TOP_Y          1
@@ -2121,24 +2148,46 @@ static u8 ShopList_RowHeight(void)
     return GetFontAttribute(LIST_FONT, FONTATTR_MAX_LETTER_HEIGHT) + LIST_ROW_PADDING;
 }
 
+static void ShopList_ClearRow(u8 row)
+{
+    u32 rowSize = sShopBuyMenuWindowTemplates[WIN_ITEM_LIST].width * (ShopList_RowHeight() / TILE_HEIGHT) * TILE_SIZE_4BPP;
+
+    CpuFastFill8(PIXEL_FILL(0), gWindows[WIN_ITEM_LIST].tileData + row * rowSize, rowSize);
+}
+
 static void ShopList_RefreshRow(u8 row)
 {
-    u8 windowWidth = sShopBuyMenuWindowTemplates[WIN_ITEM_LIST].width * 8;
     u32 index = sShopData->scrollOffset + row;
-    bool32 isHovered;
     u8 rowHeight;
     u8 rowY;
 
     if (index >= sShopData->listTotal)
         return;
 
-    isHovered = ((s32)index == sShopData->hoveredIndex);
     rowHeight = ShopList_RowHeight();
     rowY = LIST_TOP_Y + row * rowHeight;
-    FillWindowPixelRect(WIN_ITEM_LIST, PIXEL_FILL(0), 0, rowY, windowWidth, rowHeight);
+    ShopList_ClearRow(row);
     BuyMenuPrint(WIN_ITEM_LIST, LIST_FONT, sShopData->itemNames[index], LIST_ROW_NAME_X, rowY, 0, 0,
-                 TEXT_SKIP_DRAW, isHovered ? COLORID_HOVER_NAME : COLORID_NORMAL);
-    BuyMenuPrintPriceInList(index, rowY, isHovered);
+                 TEXT_SKIP_DRAW, COLORID_LIST_NAME);
+    BuyMenuPrintPriceInList(index, rowY);
+}
+
+static void ShopList_SetRowPalette(u8 row, u8 pal)
+{
+    u16 *buf = (u16 *)GetBgTilemapBuffer(0);
+    u8 bandTiles = ShopList_RowHeight() / TILE_HEIGHT;
+    u8 top = sShopBuyMenuWindowTemplates[WIN_ITEM_LIST].tilemapTop + row * bandTiles;
+    u8 left = sShopBuyMenuWindowTemplates[WIN_ITEM_LIST].tilemapLeft;
+
+    for (u8 y = 0; y < bandTiles; y++)
+    {
+        for (u8 x = 0; x < sShopBuyMenuWindowTemplates[WIN_ITEM_LIST].width; x++)
+        {
+            u16 *entry = &buf[(top + y) * SHOP_LIST_BG_TILEMAP_WIDTH + left + x];
+            *entry = (*entry & 0x0FFF) | ((u16)pal << 12);
+        }
+    }
+    ScheduleBgCopyTilemapToVram(0);
 }
 
 static void ShopList_RefreshColors(void)
@@ -2223,7 +2272,9 @@ static void ShopList_Step(bool32 movingDown, bool32 allowWrap)
 static void ShopList_Refresh(void)
 {
     PutWindowTilemap(WIN_ITEM_LIST);
+    ShopList_SetRowPalette(sShopData->selectedRow, SHOP_LIST_HOVER_PALETTE_ID);
     FillWindowPixelBuffer(WIN_ITEM_LIST, PIXEL_FILL(0));
+    ShopList_RefreshColors();
     BuyMenuMoveCursorCallback(sShopData->scrollOffset + sShopData->selectedRow, TRUE);
     CopyWindowToVram(WIN_ITEM_LIST, COPYWIN_GFX);
 }
@@ -2231,18 +2282,32 @@ static void ShopList_Refresh(void)
 static void ShopList_Move(bool32 movingDown, bool32 allowWrap)
 {
     u16 oldScroll = sShopData->scrollOffset;
-    u16 oldAbs = oldScroll + sShopData->selectedRow;
+    u16 oldRow = sShopData->selectedRow;
+    u16 oldAbs = oldScroll + oldRow;
 
     ShopList_Step(movingDown, allowWrap);
 
     if (sShopData->scrollOffset + sShopData->selectedRow == oldAbs)
         return;
 
-    if (sShopData->scrollOffset != oldScroll)
+    if (sShopData->selectedRow != oldRow)
+    {
+        ShopList_SetRowPalette(oldRow, SHOP_MENU_PALETTE_ID);
+        ShopList_SetRowPalette(sShopData->selectedRow, SHOP_LIST_HOVER_PALETTE_ID);
+    }
+
+    if (sShopData->scrollOffset != oldScroll && sShopData->scrollOffset != oldScroll + 1 && sShopData->scrollOffset + 1 != oldScroll)
+    {
+        ShopList_RefreshColors();
+        CopyWindowToVram(WIN_ITEM_LIST, COPYWIN_GFX);
+    }
+    else if (sShopData->scrollOffset != oldScroll)
+    {
         ShopList_ScrollRows(sShopData->scrollOffset > oldScroll);
+        CopyWindowToVram(WIN_ITEM_LIST, COPYWIN_GFX);
+    }
 
     BuyMenuMoveCursorCallback(sShopData->scrollOffset + sShopData->selectedRow, FALSE);
-    CopyWindowToVram(WIN_ITEM_LIST, COPYWIN_GFX);
 }
 
 static s32 ShopList_ProcessInput(void)
@@ -2566,20 +2631,24 @@ static void BuyMenuRemoveItemIcon(u8 iconSlot)
     *spriteIdPtr = SPRITE_NONE;
 }
 
+static u32 ShopList_SlideDuration(bool32 onInit)
+{
+    if (!onInit && sShopData->cursorAnimId != INVALID_COMFY_ANIM && !gComfyAnims[sShopData->cursorAnimId].completed)
+    {
+        return (gMain.heldKeys & (DPAD_UP | DPAD_DOWN)) ? LIST_SLIDE_FRAMES_HELD : LIST_SLIDE_FRAMES_INTERRUPT;
+    }
+
+    return LIST_SLIDE_FRAMES;
+}
+
 static void BuyMenuMoveCursorCallback(u32 index, bool32 onInit)
 {
-    s32 oldHovered = sShopData->hoveredIndex;
     s16 spriteY = ShopList_RowSpriteY(sShopData->selectedRow);
-    u32 durationFrames = 8;
-
-    sShopData->hoveredIndex = index;
+    u32 durationFrames = ShopList_SlideDuration(onInit);
 
     if (sShopData->cursorAnimId != INVALID_COMFY_ANIM)
     {
         struct ComfyAnim *cursorAnim = &gComfyAnims[sShopData->cursorAnimId];
-
-        if (!onInit && !cursorAnim->completed)
-            durationFrames = (gMain.heldKeys & (DPAD_UP | DPAD_DOWN)) ? 1 : 2;
 
         InitComfyAnim_Easing(&(struct ComfyAnimEasingConfig){
             .from = cursorAnim->position,
@@ -2600,19 +2669,6 @@ static void BuyMenuMoveCursorCallback(u32 index, bool32 onInit)
             .durationFrames = durationFrames,
             .easingFunc = ComfyAnimEasing_EaseOutCubic,
         }, thumbAnim);
-    }
-
-    if (!onInit && (oldHovered - (s32)index == 1 || (s32)index - oldHovered == 1))
-    {
-        s32 oldRow = oldHovered - (s32)sShopData->scrollOffset;
-
-        if (oldRow >= 0 && oldRow < sShopData->listShown)
-            ShopList_RefreshRow(oldRow);
-        ShopList_RefreshRow(sShopData->selectedRow);
-    }
-    else
-    {
-        ShopList_RefreshColors();
     }
 
     {
@@ -2661,7 +2717,7 @@ static void BuyMenuDisplayMessage(u8 taskId, const u8 *text, TaskFunc callback)
 #endif
     ClearWindowTilemap(WIN_ITEM_DESCRIPTION);
     ClearWindowTilemap(WIN_QUANTITY_IN_BAG);
-    DisplayMessageAndContinueTask(taskId, WIN_MESSAGE, SHOP_BASE_MSGBOX, 14, FONT_NORMAL, GetPlayerTextSpeedDelay(), text, callback);
+    DisplayMessageAndContinueTask(taskId, WIN_MESSAGE, SHOP_BASE_MSGBOX, DLG_WINDOW_PALETTE_NUM, FONT_NORMAL, GetPlayerTextSpeedDelay(), text, callback);
     ScheduleBgCopyTilemapToVram(0);
 }
 
@@ -2738,7 +2794,7 @@ static void Task_BuyHowManyDialogueHandleInput(u8 taskId)
 
 static void BuyMenuConfirmPurchase(u8 taskId)
 {
-    CreateYesNoMenuWithCallbacks(taskId, &sShopBuyMenuYesNoWindowTemplate, 1, 0, 0, SHOP_BASE_STD_BORDER, 13, &sShopPurchaseYesNoFuncs);
+    CreateYesNoMenuWithCallbacks(taskId, &sShopBuyMenuYesNoWindowTemplate, 1, 0, 0, SHOP_BASE_STD_BORDER, STD_WINDOW_PALETTE_NUM, &sShopPurchaseYesNoFuncs);
 }
 
 static void BuyMenuSubtractMoney(u8 taskId)
@@ -2761,6 +2817,7 @@ static void BuyMenuTryMakePurchase(u8 taskId)
     s16 *data = gTasks[taskId].data;
 
     PutWindowTilemap(WIN_ITEM_LIST);
+    ShopList_SetRowPalette(sShopData->selectedRow, SHOP_LIST_HOVER_PALETTE_ID);
 
     if (sMartInfo.martType == MART_TYPE_NORMAL)
     {
