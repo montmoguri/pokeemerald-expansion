@@ -104,7 +104,8 @@ static bool32 PerformTextFormatting(u8 *result, s32 resultSize, s32 maxWidth, u8
     }
 
     u8 *ptr = result;
-    u8 *curLine = ptr;
+    s32 spaceWidth = GetStringWidth(fontId, COMPOUND_STRING(" "), letterSpacing);
+    s32 lineWidth = GetStringWidth(fontId, ptr, letterSpacing);
 
     *outLineCount = 1;
     while (*ptr != EOS)
@@ -113,20 +114,25 @@ static bool32 PerformTextFormatting(u8 *result, s32 resultSize, s32 maxWidth, u8
     while (ptr != end)
     {
         u8 *lastSpace = ptr++;
+        s32 wordWidth = GetStringWidth(fontId, ptr, letterSpacing);
 
-        *lastSpace = CHAR_SPACE;
-        if (GetStringWidth(fontId, curLine, letterSpacing) > maxWidth)
+        if (lineWidth + spaceWidth + wordWidth > maxWidth)
         {
             *lastSpace = CHAR_NEWLINE;
             (*outLineCount)++;
-            curLine = ptr;
+            lineWidth = wordWidth;
+        }
+        else
+        {
+            *lastSpace = CHAR_SPACE;
+            lineWidth += spaceWidth + wordWidth;
         }
 
         while (*ptr != EOS)
             ptr++;
     }
 
-    return (GetStringWidth(fontId, curLine, letterSpacing) <= maxWidth);
+    return (lineWidth <= maxWidth);
 }
 
 u8 FormatDescriptionByWidth(u8 *result, s32 resultSize, s32 maxWidth, u8 fontId, const u8 *str, s16 letterSpacing)
