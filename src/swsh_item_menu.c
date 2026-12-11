@@ -8631,7 +8631,7 @@ static bool8 BagMenu_InBattleSelect(void)
 #if SWSH_BAG_IN_BATTLE_USE
 static bool8 BagMenu_IsMultiFull(void)
 {
-    return BagMenu_InBattleSelect() && IsMultiBattle() && AreMultiPartiesFullTeams();
+    return BagMenu_InBattleSelect() && IsMultiBattle() && !PlayerAndPartnerSharePartyMenu();
 }
 
 static u8 BagMenu_FullMultiPartyId(u8 slot)
@@ -8647,7 +8647,7 @@ static bool8 BagMenu_SlotIsPartner(u8 slot)
 {
     if (!BagMenu_InBattleSelect() || !IsMultiBattle())
         return FALSE;
-    if (AreMultiPartiesFullTeams())
+    if (!PlayerAndPartnerSharePartyMenu())
         return gBagMenu->multiFullPage != 0;
     return slot >= MULTI_PARTY_SIZE;
 }
@@ -8685,7 +8685,7 @@ static u8 BagMenu_PartyIdFromSlot(u8 slot)
     if (IsMultiBattle())
     {
 #if SWSH_BAG_IN_BATTLE_USE
-        if (AreMultiPartiesFullTeams())
+        if (!PlayerAndPartnerSharePartyMenu())
             return BagMenu_FullMultiPartyId(slot);
 #endif
         if (slot >= MULTI_PARTY_SIZE)
@@ -8710,7 +8710,7 @@ static u8 BagMenu_PanelSlotLimit(void)
         return 1;
     if (BagMenu_InBattleSelect() && IsMultiBattle())
     {
-        if (AreMultiPartiesFullTeams())
+        if (!PlayerAndPartnerSharePartyMenu())
             return (gBagMenu->multiFullPage != 0) ? CalculatePartnerPartyCount() : CalculatePartyCount(B_TRAINER_PLAYER);
         return PARTY_SIZE;
     }
