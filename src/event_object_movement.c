@@ -2022,7 +2022,15 @@ u8 CreateObjectGraphicsSpriteWithTag(u16 graphicsId, void (*callback)(struct Spr
     }
     else if (spriteTemplate->paletteTag != TAG_NONE)
     {
-        LoadObjectEventPalette(spriteTemplate->paletteTag);
+        if (paletteTag == TAG_NONE)
+        {
+            LoadObjectEventPalette(spriteTemplate->paletteTag);
+        }
+        else
+        {
+            LoadObjectEventPaletteCopy(spriteTemplate->paletteTag, paletteTag);
+            spriteTemplate->paletteTag = paletteTag;
+        }
     }
 
     spriteId = CreateSprite(spriteTemplate, x, y, subpriority);
