@@ -18,16 +18,13 @@
                                                                                 // out of the box the vanilla icons don't fit well, this is mostly a compatibility
 #define SWSH_SUMMARY_SCROLLING_BG               (SWSH_SUMMARY_SCREEN && TRUE)   // enables scrolling animated background
 #define SWSH_SUMMARY_MON_IDLE_ANIMS             (SWSH_SUMMARY_SCREEN && TRUE)   // loops the mon animations regularly as an "idle" anim
-#define SWSH_SUMMARY_MON_SHADOWS                (SWSH_SUMMARY_SCREEN && TRUE)   // displays a shadow for the mon sprite
-                                                                                // if SWSH_SUMMARY_STATUS_ICON_FADE is active the shadow is drawn flat with MON_SHADOW_COLOR
-#define SWSH_SUMMARY_BG_BLEND                   (SWSH_SUMMARY_SCREEN && FALSE)  // enables alpha blending for the main UI (semi-transparency)
-                                                                                // superseded by SWSH_SUMMARY_STATUS_ICON_FADE
+#define SWSH_SUMMARY_MON_SHADOWS                (SWSH_SUMMARY_SCREEN && TRUE)   // displays a flat shadow for the mon sprite
 #define SWSH_SUMMARY_STATUS_ICON_FADE           (SWSH_SUMMARY_SCREEN && TRUE)   // fades the status condition icon in and out so the level underneath shows through
-                                                                                // takes alpha blending over from SWSH_SUMMARY_MON_SHADOWS and SWSH_SUMMARY_BG_BLEND
+                                                                                // page transitions take over alpha blending and pause the icon
 #define SWSH_SUMMARY_SHOW_CONTEST_PAGES         (SWSH_SUMMARY_SCREEN && TRUE)   // enables conditions and contest moves pages
 #define SWSH_SUMMARY_SHOW_DYNAMAX_LEVEL         (SWSH_SUMMARY_SCREEN && FALSE)  // show dynamax level
 #define SWSH_SUMMARY_SHOW_GIGANTAMAX            (SWSH_SUMMARY_SCREEN && FALSE)  // show gigantamax icon
-#define SWSH_SUMMARY_SHOW_TERA_TYPE             (SWSH_SUMMARY_SCREEN && FALSE)  // show tera type icons
+#define SWSH_SUMMARY_SHOW_TERA_TYPE             (SWSH_SUMMARY_SCREEN && TRUE)  // show tera type icons
 
 // constants
 #define SWSH_MAX_MOVE_DESCRIPTION_LENGTH        100                             // (in pixels) modify if SWSH_SUMMARY_AUTO_FORMAT_MOVE_DESC is true
@@ -48,31 +45,13 @@ void SummaryScreen_SetAnimDelayTaskId_SwSh(u8 taskId);
 
 General tilemap setup
 BG3 - scrolling grid background (or not scrolling if you turned the config off)
-BG2 - main UI overlayed on scrolling BG
-BG1 - pop in move effect windows
-BG0 - text windows
-
-Mosaic effect used when transitioning between screens and actvating
-effect windows is controlled by tMosaicStrength in the relevant
-task functions.
+BG2 - static header, page indicator and prompt bar overlayed on scrolling BG
+BG1 - page panels, and the move info panel on the moves pages
+BG0 - text windows and the conditions graph
 
 BG scrolling speed can be modified by altering the value parameter
 of the ChangeBgX and ChangeBgY functions in VBlank()
 
-Main UI and shadow transparency levels can be adjusted by changing the
-value written to the alpha blend register in swsh_summary_screen.c:
-
-static void SetSummaryBlendRegs(void)
-...
-SetGpuReg(REG_OFFSET_BLDALPHA, BLDALPHA_BLEND(14, 6));
-...
-}
-
-*/
-
-/* ravetodo in future updates
-- extended move desc window
-- ribbons
 */
 
 #endif // GUARD_SWSH_SUMMARY_SCREEN_H
