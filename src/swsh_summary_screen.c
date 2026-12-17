@@ -88,6 +88,7 @@ enum SWSHSkillsPageState
 #define SUMMARY_GRAPH_FILL_PIXELS   0xBBBBBBBB // color 11
 #define GRAPH_BLEND_EVA             11
 #define GRAPH_BLEND_EVB             6
+#define CONDITIONS_TASK_DRAW_GRAPH  3
 #define SHIFT_RIGHT_ADJUSTED(n, s)  (((n) >> (s)) + (((n) >> ((s) - 1)) & 1))
 
 static const u8 sSummaryConditionToLineLength[MAX_CONDITION + 1] =
@@ -112,37 +113,37 @@ static const u8 sSummaryConditionToLineLength[MAX_CONDITION + 1] =
 #endif
 
 // Switch prompt (move select)
-#define PSS_LABEL_WINDOW_PROMPT_SWITCH 0
+#define PSS_LABEL_WINDOW_PROMPT_SWITCH      0
 
 // Moves screen
-#define PSS_LABEL_WINDOW_MOVES_POWER_ACC 1 // Also contains the power and accuracy values
+#define PSS_LABEL_WINDOW_MOVES_POWER_ACC    1 // Also contains the power and accuracy values
 
 // Above/below the pokemon's portrait (right)
-#define PSS_LABEL_WINDOW_PORTRAIT_INFO 2
+#define PSS_LABEL_WINDOW_PORTRAIT_INFO      2
 
 // Button prompt on the prompt bar: cancel/rename, IV/EV/stats views and the moves pages prompt
-#define PSS_LABEL_WINDOW_PROMPT 3
+#define PSS_LABEL_WINDOW_PROMPT             3
 
-#define PSS_LABEL_WINDOW_END 4
+#define PSS_LABEL_WINDOW_END                4
 
 // Dynamic fields for the Pokémon Info page
-#define PSS_DATA_WINDOW_INFO_ITEM 0
-#define PSS_DATA_WINDOW_INFO_SPECIES 1
+#define PSS_DATA_WINDOW_INFO_ITEM           0
+#define PSS_DATA_WINDOW_INFO_SPECIES        1
 // #define PSS_DATA_WINDOW_INFO_OT_OTID 3
 
 // Dynamic fields for the Pokémon Skills page
-#define PSS_DATA_WINDOW_SKILLS_STATS 0
-#define PSS_DATA_WINDOW_SKILLS_ABILITY 1
+#define PSS_DATA_WINDOW_SKILLS_STATS        0
+#define PSS_DATA_WINDOW_SKILLS_ABILITY      1
 
 // Dynamic fields for the Battle Moves page
-#define PSS_DATA_WINDOW_MOVE_DESCRIPTION 0
+#define PSS_DATA_WINDOW_MOVE_DESCRIPTION    0
 
 // Dynamic fields for the Pokémon Memo page
-#define PSS_DATA_WINDOW_MEMO_NOTE 0
-#define PSS_DATA_WINDOW_MEMO_EXP 1
+#define PSS_DATA_WINDOW_MEMO_NOTE           0
+#define PSS_DATA_WINDOW_MEMO_EXP            1
 
 // Guard page data windows, which are indices into sMonSummaryScreen->windowIds
-#define PSS_DATA_WINDOW_COUNT 2
+#define PSS_DATA_WINDOW_COUNT               2
 
 #define MOVE_SLOT_COUNT 5
 #define MOVE_SLOT_SPRITES_COUNT 5
@@ -150,10 +151,10 @@ static const u8 sSummaryConditionToLineLength[MAX_CONDITION + 1] =
 #define MOVE_SLOT_SPRITE_HEIGHT 16
 #define MOVE_SLOT_SPRITE_TILES_W (MOVE_SLOT_SPRITE_WIDTH / TILE_WIDTH)
 #define MOVE_SLOT_SPRITE_TILES_H (MOVE_SLOT_SPRITE_HEIGHT / TILE_HEIGHT)
-#define MOVE_SLOT_SPRITE_TILES (MOVE_SLOT_SPRITE_TILES_W * MOVE_SLOT_SPRITE_TILES_H)
 #define MOVE_SLOT_NAME_SPRITES 3
 #define MOVE_SLOT_PP_SPRITE 4
 #define PSS_DMA3_COPY32 1 // DMA_REQUEST_COPY32 in dma3_manager.c
+#define PIXEL_BITS_4BPP 4
 #define MOVE_FRAME_SPRITES_COUNT 10
 #define DYNAMAX_LEVEL_SPRITES_COUNT 10
 #define TYPE_ICON_SPRITE_COUNT (MAX_MON_MOVES + 1)
@@ -454,7 +455,6 @@ static void Task_PrintSkillsPage(u8);
 static void PrintHeldItemInfo(void);
 static void PrintStatValues(u8);
 static void ClearPageWindowBuffers(void);
-static void SummaryCopyWindowToVram(u8, u32);
 static void SummaryScheduleBgCopy(u8);
 static const u8 *GetPagePromptText(u8);
 static void StageCaughtBallSprite(struct Pokemon *);
@@ -469,7 +469,6 @@ static void Task_PrintBattleMoves(u8);
 #if SWSH_SUMMARY_SHOW_CONTEST_PAGES
 static void PrintConditionsPageText(void);
 static void Task_PrintConditionsPage(u8);
-static void CalcConditionGraphTarget(struct ConditionGraph *);
 static void StartConditionGraphMorph(void);
 static void CloseConditionsPage(void);
 static void CreateConditionsPageCategoryIcons(void);
@@ -1065,6 +1064,33 @@ static void (*const sTextPrinterTasks[])(u8 taskId) =
 #define TAG_MOVE_CURSOR         30029
 #define TAG_PAGE_ARROWS         30030
 
+#define SPRITE_PRIORITY_0               0
+#define SUBPRIORITY_MOVE_CATEGORY       0
+#define SUBPRIORITY_CONDITION_SPARKLE   (SUBPRIORITY_MOVE_CATEGORY + 1)
+#define SUBPRIORITY_CONDITION_ICON      (SUBPRIORITY_CONDITION_SPARKLE + 1)
+
+#define SPRITE_PRIORITY_1               1
+#define SUBPRIORITY_MOVE_CURSOR         0
+#define SUBPRIORITY_LIFTED_TYPE_ICON    (SUBPRIORITY_MOVE_CURSOR + 1)
+#define SUBPRIORITY_LIFTED_MOVE_SLOT    (SUBPRIORITY_LIFTED_TYPE_ICON + 1)
+#define SUBPRIORITY_TYPE_ICON           (SUBPRIORITY_LIFTED_MOVE_SLOT + 1)
+#define SUBPRIORITY_TERA_ICON           SUBPRIORITY_TYPE_ICON
+#define SUBPRIORITY_MOVE_SLOT           (SUBPRIORITY_TYPE_ICON + 1)
+#define SUBPRIORITY_FRIENDSHIP          SUBPRIORITY_MOVE_SLOT
+#define SUBPRIORITY_MARKINGS            SUBPRIORITY_MOVE_SLOT
+#define SUBPRIORITY_SHINY               SUBPRIORITY_MOVE_SLOT
+#define SUBPRIORITY_POKERUS             SUBPRIORITY_MOVE_SLOT
+#define SUBPRIORITY_DYNAMAX_LEVEL       SUBPRIORITY_MOVE_SLOT
+#define SUBPRIORITY_HELD_ITEM           SUBPRIORITY_MOVE_SLOT
+#define SUBPRIORITY_STATUS              (SUBPRIORITY_MOVE_SLOT + 1)
+#define SUBPRIORITY_CAUGHT_BALL         SUBPRIORITY_STATUS
+#define SUBPRIORITY_GENDER              SUBPRIORITY_STATUS
+#define SUBPRIORITY_GIGANTAMAX          SUBPRIORITY_STATUS
+#define SUBPRIORITY_PAGE_ARROW          (SUBPRIORITY_STATUS + 1)
+
+#define SPRITE_PRIORITY_2               2
+#define SUBPRIORITY_MON                 0
+
 #define MOVE_TYPES_PAL_SLOT     13      // gTypesInfo palettes 13-15
 #define MOVE_TYPES_PAL_COUNT    3
 
@@ -1077,7 +1103,7 @@ static const struct OamData sOamData_CategoryIcons_SwSh =
 {
     .size = SPRITE_SIZE(16x16),
     .shape = SPRITE_SHAPE(16x16),
-    .priority = 0,
+    .priority = SPRITE_PRIORITY_0,
 };
 
 static const struct CompressedSpriteSheet sSpriteSheet_CategoryIcons =
@@ -1148,7 +1174,7 @@ static const struct OamData sOamData_FriendshipIcon =
 {
     .size = SPRITE_SIZE(8x8),
     .shape = SPRITE_SHAPE(8x8),
-    .priority = 0,
+    .priority = SPRITE_PRIORITY_1,
 };
 
 static const struct CompressedSpriteSheet sSpriteSheet_FriendshipIcon =
@@ -1217,7 +1243,7 @@ static const struct OamData sOamData_MoveTypes =
     .matrixNum = 0,
     .size = SPRITE_SIZE(32x16),
     .tileNum = 0,
-    .priority = 1,
+    .priority = SPRITE_PRIORITY_1,
     .paletteNum = 0,
     .affineParam = 0,
 };
@@ -1496,7 +1522,7 @@ static const struct OamData sOamData_TeraType =
     .matrixNum = 0,
     .size = SPRITE_SIZE(16x16),
     .tileNum = 0,
-    .priority = 1,
+    .priority = SPRITE_PRIORITY_1,
     .paletteNum = 0,
     .affineParam = 0,
 };
@@ -1528,7 +1554,7 @@ static const struct OamData sOamData_MoveSlot =
     .matrixNum = 0,
     .size = SPRITE_SIZE(32x16),
     .tileNum = 0,
-    .priority = 1,
+    .priority = SPRITE_PRIORITY_1,
     .paletteNum = 0,
     .affineParam = 0,
 };
@@ -1630,7 +1656,7 @@ static const struct OamData sOamData_Cursor =
     .bpp = ST_OAM_4BPP,
     .shape = SPRITE_SHAPE(16x16),
     .size = SPRITE_SIZE(16x16),
-    .priority = 1,
+    .priority = SPRITE_PRIORITY_1,
 };
 
 static const struct CompressedSpriteSheet sSpriteSheet_Cursor =
@@ -1683,7 +1709,7 @@ static const struct OamData sOamData_DynamaxLevel =
     .matrixNum = 0,
     .shape = SPRITE_SHAPE(16x16),
     .tileNum = 0,
-    .priority = 1,
+    .priority = SPRITE_PRIORITY_1,
     .paletteNum = 0,
     .affineParam = 0,
 };
@@ -1775,7 +1801,7 @@ static const struct OamData sOamData_GenderIcons =
     .matrixNum = 0,
     .size = SPRITE_SIZE(16x16),
     .tileNum = 0,
-    .priority = 1,
+    .priority = SPRITE_PRIORITY_1,
     .paletteNum = 0,
     .affineParam = 0,
 };
@@ -1823,7 +1849,7 @@ static const struct OamData sOamData_PageArrows =
     .bpp = ST_OAM_4BPP,
     .shape = SPRITE_SHAPE(8x16),
     .size = SPRITE_SIZE(8x16),
-    .priority = 1,
+    .priority = SPRITE_PRIORITY_1,
 };
 
 static const union AnimCmd sSpriteAnim_PageArrow_Left[] = {
@@ -1870,7 +1896,7 @@ static const struct OamData sOamData_ShinyIcon =
     .matrixNum = 0,
     .size = SPRITE_SIZE(8x8),
     .tileNum = 0,
-    .priority = 1,
+    .priority = SPRITE_PRIORITY_1,
     .paletteNum = 0,
     .affineParam = 0,
 };
@@ -1901,7 +1927,7 @@ static const struct OamData sOamData_GigantamaxIcon =
     .matrixNum = 0,
     .size = SPRITE_SIZE(16x16),
     .tileNum = 0,
-    .priority = 2,
+    .priority = SPRITE_PRIORITY_1,
     .paletteNum = 0,
     .affineParam = 0,
 };
@@ -1932,7 +1958,7 @@ static const struct OamData sOamData_PokerusCuredIcon =
     .matrixNum = 0,
     .size = SPRITE_SIZE(8x8),
     .tileNum = 0,
-    .priority = 1,
+    .priority = SPRITE_PRIORITY_1,
     .paletteNum = 0,
     .affineParam = 0,
 };
@@ -1959,7 +1985,7 @@ static const struct OamData sOam_SheenSparkle =
     .bpp = ST_OAM_4BPP,
     .shape = SPRITE_SHAPE(16x16),
     .size = SPRITE_SIZE(16x16),
-    .priority = 0,
+    .priority = SPRITE_PRIORITY_0,
 };
 
 static const union AnimCmd sAnim_SheenSparkle[] =
@@ -2291,14 +2317,6 @@ static bool8 LoadGraphics(void)
     case 26:
         BeginNormalPaletteFade(PALETTES_ALL, 0, 16, 0, RGB_BLACK);
         gPaletteFade.bufferTransferDisabled = 0;
-        gMain.state++;
-        break;
-    case 27:
-        if (sMonSummaryScreen->mode == SUMMARY_MODE_RELEARNER_BATTLE
-            || sMonSummaryScreen->mode == SUMMARY_MODE_RELEARNER_CONTEST)
-        {
-            PrintPagePrompt(sMonSummaryScreen->currPageIndex);
-        }
         gMain.state++;
         break;
     default:
@@ -2651,7 +2669,7 @@ static void CreatePageArrows(void)
     for (i = 0; i < ARRAY_COUNT(sMonSummaryScreen->pageArrowAnimIds); i++)
     {
         s16 x = (i == 0) ? PAGE_ARROW_LEFT_X + inset : PAGE_ARROW_RIGHT_X - inset;
-        u8 spriteId = CreateSprite(&sSpriteTemplate_PageArrows, x, PAGE_ARROW_Y, 1);
+        u8 spriteId = CreateSprite(&sSpriteTemplate_PageArrows, x, PAGE_ARROW_Y, SUBPRIORITY_PAGE_ARROW);
 
         sMonSummaryScreen->pageArrowAnimIds[i] = CreateComfyAnim_Easing(&(struct ComfyAnimEasingConfig){
             .from = Q_24_8(0),
@@ -4397,7 +4415,7 @@ static void CreateGenderSprite(struct Pokemon *mon, enum Species species)
     if (*spriteId == SPRITE_NONE)
     {
         LoadGenderGfx();
-        *spriteId = CreateSprite(&sSpriteTemplate_GenderIcons, 231, 17, 6);
+        *spriteId = CreateSprite(&sSpriteTemplate_GenderIcons, 231, 17, SUBPRIORITY_GENDER);
     }
 
     if (species != SPECIES_NIDORAN_M && species != SPECIES_NIDORAN_F && !sMonSummaryScreen->summary.isEgg)
@@ -4906,24 +4924,7 @@ static bool8 IsInGamePartnerMon(void)
 
 static void PrintEggState(void)
 {
-    const u8 *text;
-    struct PokeSummary *sum = &sMonSummaryScreen->summary;
-
-    // FillWindowPixelBuffer(PSS_DATA_WINDOW_INFO_ITEM, PIXEL_FILL(1));
-
-    if (sMonSummaryScreen->summary.sanity == TRUE)
-        text = gText_EggWillTakeALongTime;
-    else if (sum->friendship <= 5)
-        text = gText_EggAboutToHatch;
-    else if (sum->friendship <= 10)
-        text = gText_EggWillHatchSoon;
-    else if (sum->friendship <= 40)
-        text = gText_EggWillTakeSomeTime;
-    else
-        text = gText_EggWillTakeALongTime;
-    text = gText_EmptyString5;
-
-    PrintTextOnWindow(AddWindowFromTemplateList(sPageInfoTemplate, PSS_DATA_WINDOW_INFO_ITEM), text, 16, 4, 0, COLORID_NORMAL);
+    PrintTextOnWindow(AddWindowFromTemplateList(sPageInfoTemplate, PSS_DATA_WINDOW_INFO_ITEM), gText_EmptyString5, 16, 4, 0, COLORID_NORMAL);
 }
 
 static void PrintSkillsPageText(void)
@@ -5691,7 +5692,7 @@ static void CreateSheenSparkleSprites(void)
 
     for (i = 0; i < (u16)(count + 1); i++)
     {
-        u8 spriteId = CreateSprite(&sSpriteTemplate_SheenSparkle, 54 + 12 * i, 140, 0);
+        u8 spriteId = CreateSprite(&sSpriteTemplate_SheenSparkle, 54 + 12 * i, 140, SUBPRIORITY_CONDITION_SPARKLE);
         if (spriteId != MAX_SPRITES)
         {
             sparkles[i] = &gSprites[spriteId];
@@ -5778,7 +5779,7 @@ static void CreateMaxConditionSparkles(void)
             struct Sprite *icon = &gSprites[sMonSummaryScreen->spriteIds[SPRITE_ARR_ID_CONTEST_CATEGORY + i]];
             u8 spriteId = CreateSprite(&sSpriteTemplate_MaxCondSparkle,
                                        icon->x + 16, icon->y - 4,
-                                       icon->subpriority - 1);
+                                       SUBPRIORITY_CONDITION_SPARKLE);
             if (spriteId != MAX_SPRITES)
                 sMonSummaryScreen->spriteIds[arrId] = spriteId;
         }
@@ -5807,10 +5808,10 @@ static void CreateConditionsPageCategoryIcons(void)
     for (i = 0; i < CONTEST_CATEGORIES_COUNT; i++)
     {
         u8 arrId = SPRITE_ARR_ID_CONTEST_CATEGORY + i;
-        sMonSummaryScreen->spriteIds[arrId] = CreateSprite(&sSpriteTemplate_MoveTypes, xCoords[i], yCoords[i], 2);
+        sMonSummaryScreen->spriteIds[arrId] = CreateSprite(&sSpriteTemplate_MoveTypes, xCoords[i], yCoords[i], SUBPRIORITY_CONDITION_ICON);
         StartSpriteAnim(&gSprites[sMonSummaryScreen->spriteIds[arrId]], NUMBER_OF_MON_TYPES + i);
         gSprites[sMonSummaryScreen->spriteIds[arrId]].oam.paletteNum = gContestCategoryInfo[i].palette;
-        gSprites[sMonSummaryScreen->spriteIds[arrId]].oam.priority = 0;
+        gSprites[sMonSummaryScreen->spriteIds[arrId]].oam.priority = SPRITE_PRIORITY_0;
     }
 }
 
@@ -5887,7 +5888,7 @@ static void Task_PrintConditionsPage(u8 taskId)
         FillBgTilemapBufferRect(0, SUMMARY_GRAPH_FILL_TILE, 0, 0, PSS_TILEMAP_SIDE, PSS_TILEMAP_SIDE, SUMMARY_GRAPH_FILL_PALETTE);
         ScheduleBgCopyTilemapToVram(0);
         break;
-    case 3:
+    case CONDITIONS_TASK_DRAW_GRAPH:
     {
         bool8 animating = ConditionGraph_TryUpdate(graph);
         SummaryConditionGraph_Draw(graph);
@@ -5918,11 +5919,11 @@ static void StartConditionGraphMorph(void)
     if (taskId == TASK_NONE)
     {
         taskId = CreateTask(Task_PrintConditionsPage, 16);
-        gTasks[taskId].data[0] = 3;
+        gTasks[taskId].data[0] = CONDITIONS_TASK_DRAW_GRAPH;
     }
-    else if (gTasks[taskId].data[0] > 3)
+    else if (gTasks[taskId].data[0] > CONDITIONS_TASK_DRAW_GRAPH)
     {
-        gTasks[taskId].data[0] = 3;
+        gTasks[taskId].data[0] = CONDITIONS_TASK_DRAW_GRAPH;
     }
 }
 
@@ -6064,8 +6065,6 @@ static void TransferMoveSlotTiles(u8 spriteId, u8 canvasWindowId, u8 canvasTiles
         }
     }
 }
-
-#define PIXEL_BITS_4BPP 4
 
 static void FillCanvasRect(u8 windowId, u32 x, u32 y, u32 width, u32 height, u32 color)
 {
@@ -6329,7 +6328,7 @@ static void PrintHMMovesCantBeForgotten(void)
 static void ShowCategoryIcon(enum Move move)
 {
     if (sMonSummaryScreen->spriteIds[SPRITE_ARR_ID_CATEGORY] == SPRITE_NONE)
-        sMonSummaryScreen->spriteIds[SPRITE_ARR_ID_CATEGORY] = CreateSprite(&sSpriteTemplate_CategoryIcons, 70, 129, 0);
+        sMonSummaryScreen->spriteIds[SPRITE_ARR_ID_CATEGORY] = CreateSprite(&sSpriteTemplate_CategoryIcons, 70, 129, SUBPRIORITY_MOVE_CATEGORY);
 
     gSprites[sMonSummaryScreen->spriteIds[SPRITE_ARR_ID_CATEGORY]].invisible = FALSE;
 
@@ -6443,11 +6442,11 @@ static void CreateMoveTypeIcons(void)
             if (i == SPRITE_ARR_ID_TERA_TYPE)
             {
                 if (SWSH_SUMMARY_SHOW_TERA_TYPE)
-                    sMonSummaryScreen->spriteIds[i] = CreateSprite(&sSpriteTemplate_TeraType, 0, 0, 2);
+                    sMonSummaryScreen->spriteIds[i] = CreateSprite(&sSpriteTemplate_TeraType, 0, 0, SUBPRIORITY_TERA_ICON);
             }
             else
             {
-                sMonSummaryScreen->spriteIds[i] = CreateSprite(&sSpriteTemplate_MoveTypes, 0, 0, 2);
+                sMonSummaryScreen->spriteIds[i] = CreateSprite(&sSpriteTemplate_MoveTypes, 0, 0, SUBPRIORITY_TYPE_ICON);
             }
         }
 
@@ -6666,13 +6665,13 @@ static void PlayMonCry(void)
 static u8 CreateMonSprite(struct Pokemon *unused)
 {
     struct PokeSummary *summary = &sMonSummaryScreen->summary;
-    u8 spriteId = CreateSprite(&gMultiuseSpriteTemplate, 202, 76, 5);
+    u8 spriteId = CreateSprite(&gMultiuseSpriteTemplate, 202, 76, SUBPRIORITY_MON);
 
     FreeSpriteOamMatrix(&gSprites[spriteId]);
     gSprites[spriteId].sSpecies = summary->species2;
     gSprites[spriteId].sDelayAnim = 0;
     gSprites[spriteId].callback = SpriteCB_Pokemon;
-    gSprites[spriteId].oam.priority = 2;
+    gSprites[spriteId].oam.priority = SPRITE_PRIORITY_2;
 
     return spriteId;
 }
@@ -6744,7 +6743,8 @@ static void CreateMonMarkingsSprite(struct Pokemon *mon)
 
         sMonSummaryScreen->markingsSprite->x = 137;
         sMonSummaryScreen->markingsSprite->y = 85;
-        sMonSummaryScreen->markingsSprite->oam.priority = 1;
+        sMonSummaryScreen->markingsSprite->oam.priority = SPRITE_PRIORITY_1;
+        sMonSummaryScreen->markingsSprite->subpriority = SUBPRIORITY_MARKINGS;
         if (sMonSummaryScreen->currPageIndex != PSS_PAGE_INFO)
             sMonSummaryScreen->markingsSprite->invisible = TRUE;
     }
@@ -6754,7 +6754,7 @@ static void SetPokerusCuredSprite(void)
 {
     struct Pokemon *mon = &sMonSummaryScreen->currentMon;
     if (sMonSummaryScreen->spriteIds[SPRITE_ARR_ID_POKERUS_CURED] == SPRITE_NONE)
-    sMonSummaryScreen->spriteIds[SPRITE_ARR_ID_POKERUS_CURED] = CreateSprite(&sSpriteTemplate_PokerusCuredIcon, 117, 85, 0);
+    sMonSummaryScreen->spriteIds[SPRITE_ARR_ID_POKERUS_CURED] = CreateSprite(&sSpriteTemplate_PokerusCuredIcon, 117, 85, SUBPRIORITY_POKERUS);
 
     gSprites[sMonSummaryScreen->spriteIds[SPRITE_ARR_ID_POKERUS_CURED]].invisible = !ShouldPokemonShowCuredPokerus(mon);
 }
@@ -6763,7 +6763,7 @@ static void SetShinySprite(void)
 {
     struct Pokemon *mon = &sMonSummaryScreen->currentMon;
     if (sMonSummaryScreen->spriteIds[SPRITE_ARR_ID_SHINY] == SPRITE_NONE)
-        sMonSummaryScreen->spriteIds[SPRITE_ARR_ID_SHINY] = CreateSprite(&sSpriteTemplate_ShinyIcon, 126, 36, 6);
+        sMonSummaryScreen->spriteIds[SPRITE_ARR_ID_SHINY] = CreateSprite(&sSpriteTemplate_ShinyIcon, 126, 36, SUBPRIORITY_SHINY);
 
     gSprites[sMonSummaryScreen->spriteIds[SPRITE_ARR_ID_SHINY]].invisible = !IsMonShiny(mon);
 }
@@ -6779,7 +6779,7 @@ static void CreateGigantamaxSprite(void)
     u8 *spriteId = &sMonSummaryScreen->spriteIds[SPRITE_ARR_ID_GIGANTAMAX];
 
     if (*spriteId == SPRITE_NONE)
-        *spriteId = CreateSprite(&sSpriteTemplate_GigantamaxIcon, 114, 17, 6);
+        *spriteId = CreateSprite(&sSpriteTemplate_GigantamaxIcon, 114, 17, SUBPRIORITY_GIGANTAMAX);
 
     gSprites[*spriteId].invisible = !MonHasGigantamaxFactor(mon);
 }
@@ -6789,7 +6789,7 @@ static void SetFriendshipSprite(void)
     u8 level = FRIENDSHIP_LEVEL_0;
 
     if (sMonSummaryScreen->spriteIds[SPRITE_ARR_ID_FRIENDSHIP] == SPRITE_NONE)
-        sMonSummaryScreen->spriteIds[SPRITE_ARR_ID_FRIENDSHIP] = CreateSprite(&sSpriteTemplate_FriendshipIcon, 233, 32, 0);
+        sMonSummaryScreen->spriteIds[SPRITE_ARR_ID_FRIENDSHIP] = CreateSprite(&sSpriteTemplate_FriendshipIcon, 233, 32, SUBPRIORITY_FRIENDSHIP);
 
     gSprites[sMonSummaryScreen->spriteIds[SPRITE_ARR_ID_FRIENDSHIP]].invisible = FALSE;
 
@@ -6833,9 +6833,9 @@ static void StageCaughtBallSprite(struct Pokemon *mon)
     }
 
     LoadBallGfx(ball);
-    spriteId = CreateSprite(&gPokeBalls[ball].spriteTemplate, 95, 16, 6);
+    spriteId = CreateSprite(&gPokeBalls[ball].spriteTemplate, 95, 16, SUBPRIORITY_CAUGHT_BALL);
     gSprites[spriteId].callback = SpriteCallbackDummy;
-    gSprites[spriteId].oam.priority = 1;
+    gSprites[spriteId].oam.priority = SPRITE_PRIORITY_1;
     gSprites[spriteId].invisible = TRUE;
     sMonSummaryScreen->stagedBallSpriteId = spriteId;
 }
@@ -6898,7 +6898,7 @@ static void CreateDynamaxLevelSprites(void)
 
         xPos = 62 + (i * 8) + 8;
 
-        spriteIds[i] = CreateSprite(&sSpriteTemplate_DynamaxLevel, xPos, 98, 1);
+        spriteIds[i] = CreateSprite(&sSpriteTemplate_DynamaxLevel, xPos, 98, SUBPRIORITY_DYNAMAX_LEVEL);
 
         if (spriteIds[i] != MAX_SPRITES)
         {
@@ -6951,6 +6951,8 @@ static void StageHeldItemSprite(void)
 
     if (spriteId != MAX_SPRITES)
     {
+        gSprites[spriteId].oam.priority = SPRITE_PRIORITY_1;
+        gSprites[spriteId].subpriority = SUBPRIORITY_HELD_ITEM;
         gSprites[spriteId].x = 70;
         gSprites[spriteId].y = 112;
         gSprites[spriteId].sHeldItemId = itemId;
@@ -7034,12 +7036,11 @@ static void CreateStatusSprite(void)
         if (SWSH_SUMMARY_STATUS_ICON_FADE)
             y += STATUS_ICON_FADE_Y_OFFSET;
 
-        *spriteId = CreateSprite(&gSpriteTemplate_StatusIconsSwSh, STATUS_ICON_X, y, 6);
-        gSprites[*spriteId].oam.priority = 2;
+        *spriteId = CreateSprite(&gSpriteTemplate_StatusIconsSwSh, STATUS_ICON_X, y, SUBPRIORITY_STATUS);
+        gSprites[*spriteId].oam.priority = SPRITE_PRIORITY_1;
 
         if (SWSH_SUMMARY_STATUS_ICON_FADE)
         {
-            gSprites[*spriteId].oam.priority = 0;
             gSprites[*spriteId].oam.objMode = ST_OAM_OBJ_BLEND;
         }
     }
@@ -7175,7 +7176,7 @@ static void CreateCursorSprite(void)
     if (sMonSummaryScreen->currPageIndex == PSS_PAGE_BATTLE_MOVES
         || sMonSummaryScreen->currPageIndex == PSS_PAGE_CONTEST_MOVES)
     {
-        u8 spriteId = CreateSprite(&sSpriteTemplate_Cursor, 8, 35, 0);
+        u8 spriteId = CreateSprite(&sSpriteTemplate_Cursor, 8, 35, SUBPRIORITY_MOVE_CURSOR);
         s16 initialY2 = sMonSummaryScreen->firstMoveIndex * 18;
         struct ComfyAnimEasingConfig config = {
             .from = Q_24_8(initialY2),
@@ -7245,7 +7246,7 @@ static void LiftMoveSlot(u8 slot)
             struct Sprite *sprite = &gSprites[spriteIds[i]];
             sprite->x += 4;
             sprite->y = liftedY;
-            sprite->oam.priority = 0;
+            sprite->subpriority = SUBPRIORITY_LIFTED_MOVE_SLOT;
         }
     }
 
@@ -7254,7 +7255,7 @@ static void LiftMoveSlot(u8 slot)
         struct Sprite *typeSprite = &gSprites[typeIconId];
         typeSprite->x += 4;
         typeSprite->y = liftedY;
-        typeSprite->oam.priority = 0;
+        typeSprite->subpriority = SUBPRIORITY_LIFTED_TYPE_ICON;
     }
 
     if (cursorId != SPRITE_NONE)
@@ -7280,7 +7281,7 @@ static void DropMoveSlot(u8 targetSlot)
             struct Sprite *sprite = &gSprites[spriteIds[i]];
             sprite->x -= 4;
             sprite->y = 36 + targetSlot * 18;
-            sprite->oam.priority = 1;
+            sprite->subpriority = SUBPRIORITY_MOVE_SLOT;
         }
     }
 
@@ -7289,7 +7290,7 @@ static void DropMoveSlot(u8 targetSlot)
         struct Sprite *typeSprite = &gSprites[typeIconId];
         typeSprite->x -= 4;
         typeSprite->y = 36 + slot * 18;
-        typeSprite->oam.priority = 1;
+        typeSprite->subpriority = SUBPRIORITY_TYPE_ICON;
     }
 
     sMonSummaryScreen->heldMoveSlot = MOVE_SLOT_COUNT;
@@ -7372,7 +7373,7 @@ static void CreateMoveSlotSprites(void)
         for (i = 0; i < MOVE_SLOT_SPRITES_COUNT; i++)
         {
             s16 x = 24 + (i * 32) + xOffset;
-            spriteId = CreateSprite(&sMoveSlotSpriteTemplates[slot], x, y, 3);
+            spriteId = CreateSprite(&sMoveSlotSpriteTemplates[slot], x, y, SUBPRIORITY_MOVE_SLOT);
             spriteIds[i] = spriteId;
             StartSpriteAnim(&gSprites[spriteId], sMoveSlotAnims[i]);
             SetSpriteSheetFrameTileNum(&gSprites[spriteId]);
