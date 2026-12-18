@@ -53,6 +53,7 @@
 #include "task.h"
 #include "text.h"
 #include "tv.h"
+#include "util.h"
 #include "window.h"
 #include "constants/abilities.h"
 #include "constants/battle_move_effects.h"
@@ -551,12 +552,16 @@ static void ClearCancelText(void);
 static void Task_ShowMoveInfo(u8);
 static void Task_HideMoveInfo(u8);
 static void Task_PageFade(u8);
+static void Task_MoveIconFade(u8);
+static struct Sprite *GetFocusedMoveTypeIcon(void);
+static void BlendMoveTypeIcons(u8, struct Sprite *);
 static void SwapPage(u8, bool32);
 static void FinishPageSwap(bool32);
 static void LoadPageBg1Map(u8);
 static bool32 IsBg1Shown(u8);
 static void DrawPageIndicator(u8);
 static void CreatePageArrows(void);
+static void UpdatePageArrowVisibility(void);
 #if SWSH_SUMMARY_SHOW_CONTEST_PAGES
 static void SetGraphBlend(u8);
 #endif
@@ -1074,6 +1079,7 @@ static void (*const sTextPrinterTasks[])(u8 taskId) =
 #define TAG_MOVE_CURSOR         30029
 #define TAG_PAGE_ARROWS         30030
 #define TAG_CONTEST_HEARTS      30031
+#define TAG_MOVE_ICON_FOCUS_PAL 30032   // used when going between battle and contest moves pages
 
 #define SPRITE_PRIORITY_0               0
 #define SUBPRIORITY_MOVE_CATEGORY       0
@@ -1105,6 +1111,7 @@ static void (*const sTextPrinterTasks[])(u8 taskId) =
 
 #define MOVE_TYPES_PAL_SLOT     13      // gTypesInfo palettes 13-15
 #define MOVE_TYPES_PAL_COUNT    3
+#define MOVE_SLOT_FILL_COLOR    14
 
 
 // ===============================================
@@ -2175,7 +2182,7 @@ void ShowPokemonSummaryScreen_SwSh(u8 mode, void *mons, u8 monIndex, u8 maxMonIn
         break;
     case SUMMARY_MODE_SELECT_MOVE:
         sMonSummaryScreen->minPageIndex = PSS_PAGE_BATTLE_MOVES;
-        sMonSummaryScreen->maxPageIndex = pageCount - 1;
+        sMonSummaryScreen->maxPageIndex = PSS_PAGE_CONTEST_MOVES;
         sMonSummaryScreen->lockMonFlag = TRUE;
         sMonSummaryScreen->moveInfoShown = TRUE;
         break;
@@ -2387,6 +2394,7 @@ static bool8 LoadGraphics(void)
         break;
     case 22:
         CreatePageArrows();
+        UpdatePageArrowVisibility();
         gMain.state++;
         break;
     case 23:
@@ -2723,7 +2731,7 @@ static const u8 sPageIconTiles[] =
     [PSS_PAGE_MEMO] = PAGE_ICON_TILE_MEMO,
 };
 
-static u8 GetIndicatorPages(u8 *pages)
+static u8 GetRangePages(u8 *pages)
 {
     u8 count = 0;
     u8 page;
@@ -2736,6 +2744,17 @@ static u8 GetIndicatorPages(u8 *pages)
         }
     }
     return count;
+}
+
+static u8 GetIndicatorPages(u8 *pages)
+{
+    if (sMonSummaryScreen->summary.isEgg)
+    {
+        pages[0] = PSS_PAGE_INFO;
+        return 1;
+    }
+
+    return GetRangePages(pages);
 }
 
 static void DrawPageIndicator(u8 page)
@@ -2751,6 +2770,9 @@ static void DrawPageIndicator(u8 page)
     first = (pos > 0) ? pos - 1 : 0;
     first = min(first, count - slots);
 
+    FillBgTilemapBufferRect_Palette0(2, sMonSummaryScreen->bg2TilemapBuffer[PAGE_INDICATOR_ROW * PSS_TILEMAP_SIDE],
+                                     PAGE_INDICATOR_FIRST_COL, PAGE_INDICATOR_ROW,
+                                     PAGE_INDICATOR_SLOTS * PAGE_INDICATOR_ICON_SIZE, PAGE_INDICATOR_ICON_SIZE);
     for (slot = 0; slot < slots; slot++)
     {
         u8 icon = pages[first + slot];
@@ -2761,13 +2783,13 @@ static void DrawPageIndicator(u8 page)
                                   PAGE_INDICATOR_FIRST_COL + PAGE_INDICATOR_SLOTS - slots + PAGE_INDICATOR_ICON_SIZE * slot,
                                   PAGE_INDICATOR_ROW, PAGE_INDICATOR_ICON_SIZE, PAGE_INDICATOR_ICON_SIZE);
     }
-    ScheduleBgCopyTilemapToVram(2);
+    SummaryScheduleBgCopy(2);
 }
 
 static void CreatePageArrows(void)
 {
     u8 pages[PSS_PAGE_COUNT];
-    u8 slots = min(GetIndicatorPages(pages), PAGE_INDICATOR_SLOTS);
+    u8 slots = min(GetRangePages(pages), PAGE_INDICATOR_SLOTS);
     s16 inset = PAGE_ARROW_SLOT_WIDTH * (PAGE_INDICATOR_SLOTS - slots);
     u8 i;
 
@@ -2789,6 +2811,16 @@ static void CreatePageArrows(void)
         gSprites[spriteId].data[0] = i;
         sMonSummaryScreen->spriteIds[SPRITE_ARR_ID_ARROW_LEFT + i] = spriteId;
     }
+}
+
+static void UpdatePageArrowVisibility(void)
+{
+    u8 pages[PSS_PAGE_COUNT];
+    bool8 hide = GetIndicatorPages(pages) <= 1;
+    u8 i;
+
+    for (i = 0; i < ARRAY_COUNT(sMonSummaryScreen->pageArrowAnimIds); i++)
+        gSprites[sMonSummaryScreen->spriteIds[SPRITE_ARR_ID_ARROW_LEFT + i]].invisible = hide;
 }
 
 static void SpriteCB_PageArrow(struct Sprite *sprite)
@@ -3278,6 +3310,7 @@ static void PrepareMonSwitch(void)
 
     StageCaughtBallSprite(&sMonSummaryScreen->currentMon);
     PrintMonPortraitInfo();
+    DrawPageIndicator(page);
     LoadMonGfx();
     if (IS_MOVE_PAGE(page))
     {
@@ -3333,6 +3366,7 @@ static void ShowSwitchedMon(void)
     u8 page = sMonSummaryScreen->currPageIndex;
 
     FlushDeferredDraw();
+    UpdatePageArrowVisibility();
     UpdateMonMarkingsSprite(&sMonSummaryScreen->currentMon);
     DestroySpriteAndFreeResources(&gSprites[sMonSummaryScreen->spriteIds[SPRITE_ARR_ID_MON]]);
     if (SWSH_SUMMARY_MON_SHADOWS)
@@ -3469,7 +3503,7 @@ static bool8 IsValidToViewInMulti(struct Pokemon *mon)
 {
     if (GetMonData(mon, MON_DATA_SPECIES) == SPECIES_NONE)
         return FALSE;
-    else if (sMonSummaryScreen->curMonIndex != 0 || !GetMonData(mon, MON_DATA_IS_EGG))
+    else if (sMonSummaryScreen->currPageIndex == PSS_PAGE_INFO || !GetMonData(mon, MON_DATA_IS_EGG))
         return TRUE;
     else
         return FALSE;
@@ -3494,9 +3528,21 @@ enum PageFadeState
     PAGE_FADE_END,
 };
 
+enum IconFadeState
+{
+    ICON_FADE_OUT,
+    ICON_FADE_SWAP,
+    ICON_FADE_IN,
+};
+
 #define tPageState      data[8]
 #define tPageAlpha      data[9]
 #define tTargetPage     data[10]
+
+#define tIconFadeState      data[8]
+#define tIconFadeCoeff      data[9]
+#define tIconFadeTarget     data[10]
+#define tIconFadeGroupPal   data[11]
 
 static void ChangePage(u8 taskId, s8 delta)
 {
@@ -3545,9 +3591,19 @@ static void ChangePage(u8 taskId, s8 delta)
 
     if (keepMoveSlots)
     {
-        DestroyCategoryIcon();
-        SwapPage(page, TRUE);
-        FinishPageSwap(TRUE);
+        struct Sprite *focusIcon = GetFocusedMoveTypeIcon();
+
+        tIconFadeState = ICON_FADE_OUT;
+        tIconFadeCoeff = 0;
+        tIconFadeTarget = page;
+        if (focusIcon != NULL)
+        {
+            struct SpritePalette focusPal = {&gPlttBufferUnfaded[OBJ_PLTT_ID(focusIcon->oam.paletteNum)], TAG_MOVE_ICON_FOCUS_PAL};
+
+            tIconFadeGroupPal = focusIcon->oam.paletteNum;
+            focusIcon->oam.paletteNum = LoadSpritePalette(&focusPal);
+        }
+        SetTaskFuncWithFollowupFunc(taskId, Task_MoveIconFade, gTasks[taskId].func);
         return;
     }
 
@@ -3776,6 +3832,70 @@ static void Task_PageFade(u8 taskId)
 #undef tPageState
 #undef tPageAlpha
 #undef tTargetPage
+
+static struct Sprite *GetFocusedMoveTypeIcon(void)
+{
+    if (sMonSummaryScreen->mode != SUMMARY_MODE_SELECT_MOVE)
+        return NULL;
+
+    return &gSprites[sMonSummaryScreen->spriteIds[SPRITE_ARR_ID_TYPE + sMonSummaryScreen->firstMoveIndex]];
+}
+
+static void BlendMoveTypeIcons(u8 coeff, struct Sprite *focusIcon)
+{
+    BlendPalette(OBJ_PLTT_ID(MOVE_TYPES_PAL_SLOT), PLTT_ID(MOVE_TYPES_PAL_COUNT), coeff, sMoveSlot_Pals[MOVE_SLOT_FILL_COLOR]);
+    if (focusIcon != NULL)
+        BlendPalette(OBJ_PLTT_ID(focusIcon->oam.paletteNum), PLTT_ID(1), coeff, sMoveSlot_Pals[PLTT_ID(1) + MOVE_SLOT_FILL_COLOR]);
+}
+
+static void Task_MoveIconFade(u8 taskId)
+{
+    s16 *data = gTasks[taskId].data;
+    struct Sprite *focusIcon = GetFocusedMoveTypeIcon();
+
+    switch (tIconFadeState)
+    {
+    case ICON_FADE_OUT:
+        tIconFadeCoeff += min(PSS_FADE_STEP, PSS_FADE_MAX - tIconFadeCoeff);
+        BlendMoveTypeIcons(tIconFadeCoeff, focusIcon);
+        if (tIconFadeCoeff == PSS_FADE_MAX)
+            tIconFadeState = ICON_FADE_SWAP;
+        break;
+    case ICON_FADE_SWAP:
+        DestroyCategoryIcon();
+        SwapPage(tIconFadeTarget, TRUE);
+        FinishPageSwap(TRUE);
+        if (focusIcon != NULL)
+        {
+            u8 tempPal = IndexOfSpritePaletteTag(TAG_MOVE_ICON_FOCUS_PAL);
+
+            tIconFadeGroupPal = focusIcon->oam.paletteNum;
+            LoadPalette(&gPlttBufferUnfaded[OBJ_PLTT_ID(focusIcon->oam.paletteNum)], OBJ_PLTT_ID(tempPal), PLTT_SIZE_4BPP);
+            focusIcon->oam.paletteNum = tempPal;
+            BlendMoveTypeIcons(PSS_FADE_MAX, focusIcon);
+        }
+        tIconFadeState = ICON_FADE_IN;
+        break;
+    case ICON_FADE_IN:
+        tIconFadeCoeff -= min(PSS_FADE_STEP, tIconFadeCoeff);
+        BlendMoveTypeIcons(tIconFadeCoeff, focusIcon);
+        if (tIconFadeCoeff == 0)
+        {
+            if (focusIcon != NULL)
+            {
+                focusIcon->oam.paletteNum = tIconFadeGroupPal;
+                FreeSpritePaletteByTag(TAG_MOVE_ICON_FOCUS_PAL);
+            }
+            SwitchTaskToFollowupFunc(taskId);
+        }
+        break;
+    }
+}
+
+#undef tIconFadeState
+#undef tIconFadeCoeff
+#undef tIconFadeTarget
+#undef tIconFadeGroupPal
 
 static void TryDrawExperienceProgressBar(void)
 {
