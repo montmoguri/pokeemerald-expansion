@@ -24,7 +24,7 @@
 #define SWSH_SUMMARY_SHOW_CONTEST_PAGES         (SWSH_SUMMARY_SCREEN && TRUE)   // enables conditions and contest moves pages
 #define SWSH_SUMMARY_SHOW_DYNAMAX_LEVEL         (SWSH_SUMMARY_SCREEN && FALSE)  // show dynamax level
 #define SWSH_SUMMARY_SHOW_GIGANTAMAX            (SWSH_SUMMARY_SCREEN && FALSE)  // show gigantamax icon
-#define SWSH_SUMMARY_SHOW_TERA_TYPE             (SWSH_SUMMARY_SCREEN && TRUE)  // show tera type icons
+#define SWSH_SUMMARY_SHOW_TERA_TYPE             (SWSH_SUMMARY_SCREEN && TRUE)   // show tera type icons
 
 // constants
 #define SWSH_MAX_MOVE_DESCRIPTION_LENGTH        100                             // (in pixels) modify if SWSH_SUMMARY_AUTO_FORMAT_MOVE_DESC is true
